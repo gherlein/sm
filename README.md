@@ -691,8 +691,12 @@ stores; the next plain `sm sync` puts them back.
 - **Every listed store must exist.** A missing or unreadable `[store]` folder
   (for example an unmounted share) is an error and nothing is changed, so a
   share that is offline never looks like a store whose skills were deleted.
-- **Stores must be separate.** Two entries that resolve to the same folder
-  (including through a symlink), or one store inside another, is an error:
+- **The same folder is read once.** A `[store]` entry that resolves to the
+  default store's folder, or to another entry's (including through a symlink),
+  is the same store and is read once. So listing `~/skills` under `[store]`
+  while `SM_DEFAULT_STORE_DIR` is also `~/skills` is fine; `sm -h` marks the
+  entry `same folder as the default store; read once`.
+- **Nested stores are refused.** One store inside another is an error:
   `stores <a> and <b> overlap; each store must be a separate directory`.
 - No agent directory may overlap **any** store.
 - The empty-store guard (`--allow-empty`) looks at all stores together: it
@@ -1380,7 +1384,7 @@ store is what the agent gets.
 | `sm: sync failed: store <dir> is world-writable; refusing` | Remove write access for others on the store (`chmod o-w <dir>`). Group-writable is accepted. |
 | `store <dir> has no skills, but sm recorded entries for <a> (<n>); refusing to remove them (pass --allow-empty ...)` (with `[store]` entries: `stores <a>, <b> have no skills, ...`) | An empty store would remove everything. Check the path or disk; pass `--allow-empty` only if you mean it. |
 | `skill "<name>" is in more than one store: <path> and <path>; keep it in one store only` | The same skill name is in two stores (default store and a `[store]` entry, or two entries). Nothing was changed. Delete or rename one copy. |
-| `stores <a> and <b> overlap; each store must be a separate directory` | Two stores are the same folder (perhaps through a symlink, or `SM_DEFAULT_STORE_DIR` also listed under `[store]`), or one is inside the other. Remove the duplicate entry. |
+| `stores <a> and <b> overlap; each store must be a separate directory` | One store is inside the other (a `[store]` entry inside the default store, or the reverse). Move one of them, or list only the outer one. (The same folder listed twice is not an error; it is read once.) |
 | `SM_DEFAULT_STORE_DIR is set but empty`, `SM_DEFAULT_STORE_DIR="<x>" is not an absolute path` | Set it to an absolute path (or `~/...`), or unset it to use `$XDG_DATA_HOME/skills`. `ms` prefixes these with `cannot determine default store:`. |
 | `warning: skipping "<name>": illegal skill name (must match ...)` | Rename the store directory to lowercase letters, digits and `-`. |
 | `warning: skipping "<name>": name mismatch, SKILL.md declares "<other>"` | Make the directory name and frontmatter `name` equal. |
@@ -1535,7 +1539,7 @@ Build and test only through the Makefile (`make help` lists the targets):
 | `make prereqs` | Install the pinned GoReleaser (v2.18.3) if it is missing. |
 | `make snapshot` | Local GoReleaser run into `dist/`: tarballs, `.deb` packages, Homebrew formula. Publishes nothing. |
 | `make deb` | The `.deb` packages (amd64, arm64) in `dist/`, via `snapshot`. |
-| `make release` | Publish the GitHub release, `.deb` packages and Homebrew formula for the `vX.Y.Z` tag at HEAD. |
+| `make release` | Tag HEAD with `version/VERSION`, push `main` and the tag, and publish the GitHub release, `.deb` packages and Homebrew formula. |
 | `make all` | Test, then build. |
 | `make help` | List the targets (also the default). |
 
@@ -1554,17 +1558,21 @@ make prereqs      # installs goreleaser if missing
 make snapshot     # builds everything into dist/ and publishes nothing
 ```
 
-To release, set `version/VERSION` to the new `X.Y.Z`, commit and push, then tag
-that commit with the same version and run the release:
+To release, set `version/VERSION` to the new `X.Y.Z`, commit it on `main`, and
+run the release:
 
 ```sh
-git tag -a vX.Y.Z -m "skills-mapper X.Y.Z"
-git push origin vX.Y.Z
+echo X.Y.Z > version/VERSION
+git commit -am "release X.Y.Z"
 make release
 ```
 
-`make release` refuses to run unless HEAD carries the `v` tag matching
-`version/VERSION`, since that version is what `sm --version` reports. The release needs a GitHub token that can write to this repository and to the tap. `make release` uses `GITHUB_TOKEN` if it is set, otherwise `gh auth token`, so a logged-in `gh` is enough (`HOMEBREW_TAP_TOKEN`, if set, is used for the tap push only). `gh auth token` itself returns `GH_TOKEN` or `GITHUB_TOKEN` when either is set in the shell, so a stale one there gives `401 Bad credentials`: unset it and run again. If the GitHub release is created but the formula push fails, do not run the release again; open a pull request to the tap with `dist/homebrew/Formula/skills-mapper.rb` instead.
+`make release` does the rest: it tags HEAD `vX.Y.Z` (the version
+`sm --version` reports), pushes `main` and the tag, and publishes. It first
+refuses, changing nothing, if the tree is not clean, the branch is not `main`,
+`main` is behind `origin/main`, or `vX.Y.Z` already exists on another commit
+(bump the version). A tag that already points at HEAD is reused, so a release
+can be run again after a failure before publishing. The release needs a GitHub token that can write to this repository and to the tap. `make release` uses `GITHUB_TOKEN` if it is set, otherwise `gh auth token`, so a logged-in `gh` is enough (`HOMEBREW_TAP_TOKEN`, if set, is used for the tap push only). `gh auth token` itself returns `GH_TOKEN` or `GITHUB_TOKEN` when either is set in the shell, so a stale one there gives `401 Bad credentials`: unset it and run again. If the GitHub release is created but the formula push fails, do not run the release again; open a pull request to the tap with `dist/homebrew/Formula/skills-mapper.rb` instead.
 
 Project structure:
 

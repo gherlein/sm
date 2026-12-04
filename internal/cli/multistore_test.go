@@ -161,7 +161,9 @@ func TestMultiStore_MissingExtraIsErrorNoChange(t *testing.T) {
 	assertNames(t, agentDir, "alpha", "beta")
 }
 
-func TestMultiStore_ExtraSymlinkToDefaultIsOverlapError(t *testing.T) {
+// A [store] entry naming the default store (directly or through a symlink) is
+// the same folder, so it is read once rather than refused.
+func TestMultiStore_ExtraSymlinkToDefaultIsUsedOnce(t *testing.T) {
 	environment := newEnv(t)
 	alias := filepath.Join(environment.root, "alias")
 	agentDir := filepath.Join(environment.home, ".claude", "skills")
@@ -172,11 +174,44 @@ func TestMultiStore_ExtraSymlinkToDefaultIsOverlapError(t *testing.T) {
 	writeStoreConfig(t, environment, agentDir, alias)
 
 	r := run("sync")
-	expectCode(t, r, exitError)
-	if !strings.Contains(r.stderr, "overlap") {
-		t.Fatalf("expected an overlap error\n%s", r)
+	expectCode(t, r, exitOK)
+	if r.stdout != "sync: claude-code +1 -0\n" {
+		t.Fatalf("summary mismatch\n%s", r)
 	}
-	assertAbsent(t, agentDir)
+	assertNames(t, agentDir, "alpha")
+}
+
+func TestMultiStore_ExtraSameAsDefaultIsUsedOnce(t *testing.T) {
+	environment := newEnv(t)
+	agentDir := filepath.Join(environment.home, ".claude", "skills")
+	addSkill(t, environment.storeDir, "alpha")
+	writeStoreConfig(t, environment, agentDir, environment.storeDir)
+
+	r := run("sync")
+	expectCode(t, r, exitOK)
+	if strings.Contains(r.stderr, "overlap") || strings.Contains(r.stderr, "more than one store") {
+		t.Fatalf("same folder listed twice must not be an error\n%s", r)
+	}
+	assertNames(t, agentDir, "alpha")
+
+	r = run("status")
+	expectCode(t, r, exitOK)
+	if count := strings.Count(r.stdout, "store: "); count != 1 {
+		t.Fatalf("status lists %d stores, want the one folder once\n%s", count, r)
+	}
+}
+
+func TestMultiStore_TwoExtrasSameFolderAreUsedOnce(t *testing.T) {
+	environment := newEnv(t)
+	extra := filepath.Join(environment.root, "team")
+	agentDir := filepath.Join(environment.home, ".claude", "skills")
+	addSkill(t, environment.storeDir, "alpha")
+	addSkill(t, extra, "beta")
+	writeStoreConfig(t, environment, agentDir, extra, extra+"/")
+
+	r := run("sync")
+	expectCode(t, r, exitOK)
+	assertNames(t, agentDir, "alpha", "beta")
 }
 
 func TestMultiStore_NestedExtraIsOverlapError(t *testing.T) {

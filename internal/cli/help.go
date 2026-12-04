@@ -11,6 +11,7 @@ import (
 	"github.com/gherlein/sm/internal/helpinfo"
 	"github.com/gherlein/sm/internal/pathutil"
 	"github.com/gherlein/sm/internal/state"
+	"github.com/gherlein/sm/internal/store"
 	"github.com/gherlein/sm/version"
 )
 
@@ -101,9 +102,29 @@ func printExtraStores(w io.Writer, configPath string) {
 			if index > 0 {
 				prefix = strings.Repeat(" ", len(label))
 			}
-			fmt.Fprintf(w, "%s%s  (%s)\n", prefix, pathutil.Printable(extra), helpinfo.StoreContents(extra))
+			contents := helpinfo.StoreContents(extra)
+			if isDefaultStore(extra) {
+				contents = "same folder as the default store; read once"
+			}
+			fmt.Fprintf(w, "%s%s  (%s)\n", prefix, pathutil.Printable(extra), contents)
 		}
 	}
+}
+
+// isDefaultStore reports whether dir resolves to the default store's folder,
+// which sync reads once however many times it is listed. A path that cannot be
+// resolved is reported as different; its own contents line says why.
+func isDefaultStore(dir string) bool {
+	defaultStore, err := store.DefaultPath()
+	if err != nil {
+		return false
+	}
+	resolvedDefault, err := pathutil.ResolveExisting(defaultStore)
+	if err != nil {
+		return false
+	}
+	resolved, err := pathutil.ResolveExisting(dir)
+	return err == nil && resolved == resolvedDefault
 }
 
 // describeConfig summarizes agents.toml: the enabled agents, or why there

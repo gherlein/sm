@@ -128,9 +128,11 @@ flowchart LR
 - **Order.** The default store (or `DIR`) first, then the extras sorted by
   symlink-resolved path. Order affects only `status` output and which path an
   error names first; it never decides which skill wins.
-- **Validation.** Every store is symlink-resolved. Two stores that are equal or
-  nested are refused (`stores <a> and <b> overlap; each store must be a
-  separate directory`). A store that does not exist or cannot be read fails the
+- **Validation.** Every store is symlink-resolved. An entry that resolves to a
+  folder already in the list (the default store or another entry) is the same
+  store and is read once, so `SM_DEFAULT_STORE_DIR` also listed under `[store]`
+  is not an error. Two stores where one is nested in the other are refused
+  (`stores <a> and <b> overlap; each store must be a separate directory`). A store that does not exist or cannot be read fails the
   run before any agent is touched, exactly as a missing default store does. A
   name that is a skill in two stores, or a skill in one and an unusable entry
   in another, is refused (`skill "<name>" is in more than one store: <path> and

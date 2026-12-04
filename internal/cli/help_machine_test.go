@@ -89,3 +89,14 @@ func TestHelp_ChangesNothing(t *testing.T) {
 	run("-h")
 	assertSnapshotsEqual(t, before, snapshot(t, environment.root))
 }
+
+// An extra store that is the default store's folder is labeled as such, so the
+// help screen matches what sync reads: that folder once.
+func TestHelp_ExtraStoreSameAsDefaultIsLabeled(t *testing.T) {
+	environment := newEnv(t)
+	addSkill(t, environment.storeDir, "alpha")
+	writeStoreConfig(t, environment, filepath.Join(environment.home, ".claude", "skills"), environment.storeDir)
+	r := run("-h")
+	expectCode(t, r, exitOK)
+	assertContainsAll(t, r.stdout, "(same folder as the default store; read once)")
+}

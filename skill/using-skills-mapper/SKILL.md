@@ -338,7 +338,8 @@ default store **plus** every `[store]` value.
 - A skill name in two stores is an error (`skill "<name>" is in more than one
   store: <a> and <b>`); nothing changes. Keep each skill in one store.
 - A missing `[store]` folder (unmounted share) is an error; nothing changes.
-- Stores that are the same folder (incl. via symlink) or nested are an error
+- A `[store]` entry that is the same folder as the default store or another
+  entry (incl. via symlink) is read once. A store nested in another is an error
   (`stores <a> and <b> overlap`).
 - `SM_DEFAULT_STORE_DIR` set but empty, or relative, is an error.
 - `sm status` prints one `store:` line per store (default first).
@@ -403,7 +404,7 @@ existing one you own to `0700`, and so do `sm map` and `sm unmap`.
 | `store ... has no skills, but sm recorded entries ...` | Store looks empty (unmounted? wrong `--store`?). Fix it, or pass `--allow-empty` if truly empty. |
 | `undefined or empty environment variable $X` | An `agents.toml` value used an unset `$VAR`. |
 | `skill "<name>" is in more than one store: ...` | Same name in two stores. Remove one copy. |
-| `stores <a> and <b> overlap; ...` | Duplicate or nested `[store]` entry (or one equal to the default store). Remove it. |
+| `stores <a> and <b> overlap; ...` | One store is nested inside another. Move it out, or list only the outer one. |
 | `SM_DEFAULT_STORE_DIR is set but empty` / `... is not an absolute path` | Fix or unset the variable. |
 | Store skill skipped as `illegal skill name` / `name mismatch` | Dir name must match the regex **and** equal the frontmatter `name`. |
 | `no agents enabled in agents.toml` | Nothing is uncommented in `agents.toml`; run `sm probe` or edit it. |

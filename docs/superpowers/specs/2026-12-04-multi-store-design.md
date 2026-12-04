@@ -58,8 +58,10 @@ workflow (`sm sync --store ~/alt-skills --agent-home ~/trial-home`).
   `map` refuse and name both store paths. Nothing is changed.
 - A configured `[store]` folder that does not exist or cannot be read is an
   error (an unmounted share must not silently prune links).
-- Two entries resolving to the same directory, or one store nested inside
-  another, is an error.
+- An entry resolving to a directory already in the set (the default store or
+  another entry) is the same store and is read once. One store nested inside
+  another is an error. (Revised 2026-12-04: the same folder listed twice was
+  first an error; the user ruled it should simply be read once.)
 - Existing per-store rules apply to each store: world-writable refusal,
   enumeration/conformance warnings, and the "agent directory must not overlap
   a store" check.

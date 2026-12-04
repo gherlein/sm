@@ -19,7 +19,9 @@ const storeFlagUsage = "use only this skills store; ignores [store] in agents.to
 // state like the agent directories do. --store DIR means DIR alone: the
 // default store and the [store] extras are both ignored, so a library can be
 // tried in isolation. Otherwise the default store comes first and the extras
-// follow sorted by resolved path. Overlapping stores are refused.
+// follow sorted by resolved path. An entry that resolves to a folder already
+// listed (the default store or another entry) is read once; a store nested
+// inside another is refused.
 func resolveStores(cfg agents.Config, storeFlag string) ([]string, error) {
 	if storeFlag != "" {
 		absolute, err := pathutil.Abs(storeFlag)
@@ -40,12 +42,20 @@ func resolveStores(cfg agents.Config, storeFlag string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A [store] entry that resolves to a folder already in the list (the
+	// default store, or another entry) names the same skills, so it is read
+	// once rather than refused. Only a store nested in another is an error.
+	seen := map[string]bool{resolvedDefault: true}
 	extras := make([]string, 0, len(cfg.Stores))
 	for _, extra := range cfg.Stores {
 		resolved, err := pathutil.ResolveExisting(extra)
 		if err != nil {
 			return nil, fmt.Errorf("store %s: %w", extra, err)
 		}
+		if seen[resolved] {
+			continue
+		}
+		seen[resolved] = true
 		extras = append(extras, resolved)
 	}
 	sort.Strings(extras)
