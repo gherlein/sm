@@ -4,11 +4,57 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/gherlein/sm/internal/agents"
 	"github.com/gherlein/sm/internal/pathutil"
+	"github.com/gherlein/sm/internal/store"
 )
+
+// storeFlagUsage is the --store help shared by every verb that reads stores.
+const storeFlagUsage = "use only this skills store; ignores [store] in agents.toml and $" + store.DefaultStoreEnv
+
+// resolveStores returns the stores a run reads, symlink-resolved so they key
+// state like the agent directories do. --store DIR means DIR alone: the
+// default store and the [store] extras are both ignored, so a library can be
+// tried in isolation. Otherwise the default store comes first and the extras
+// follow sorted by resolved path. Overlapping stores are refused.
+func resolveStores(cfg agents.Config, storeFlag string) ([]string, error) {
+	if storeFlag != "" {
+		absolute, err := pathutil.Abs(storeFlag)
+		if err != nil {
+			return nil, err
+		}
+		resolved, err := pathutil.ResolveExisting(absolute)
+		if err != nil {
+			return nil, err
+		}
+		return []string{resolved}, nil
+	}
+	defaultStore, err := store.DefaultPath()
+	if err != nil {
+		return nil, err
+	}
+	resolvedDefault, err := pathutil.ResolveExisting(defaultStore)
+	if err != nil {
+		return nil, err
+	}
+	extras := make([]string, 0, len(cfg.Stores))
+	for _, extra := range cfg.Stores {
+		resolved, err := pathutil.ResolveExisting(extra)
+		if err != nil {
+			return nil, fmt.Errorf("store %s: %w", extra, err)
+		}
+		extras = append(extras, resolved)
+	}
+	sort.Strings(extras)
+	storeDirs := append([]string{resolvedDefault}, extras...)
+	if err := store.RequireDistinct(storeDirs); err != nil {
+		return nil, err
+	}
+	return storeDirs, nil
+}
 
 // rerootAgentsFromHomes rebases each agent's skills directory from home into
 // agentHome, so a dir such as <home>/.claude/skills becomes
@@ -64,57 +110,54 @@ func aliasWarnings(aliases []agentAlias) []string {
 
 // applyOverrides is overrideAgents with the dropped aliases rendered as
 // warnings, for the commands that only need to report them.
-func applyOverrides(storeDir string, cfg agents.Config, storeFlag, agentHomeFlag string) (string, agents.Config, []string, error) {
-	resolvedStore, effective, aliases, err := overrideAgents(storeDir, cfg, storeFlag, agentHomeFlag)
+func applyOverrides(storeDirs []string, cfg agents.Config, agentHomeFlag string) (agents.Config, []string, error) {
+	effective, aliases, err := overrideAgents(storeDirs, cfg, agentHomeFlag)
 	if err != nil {
-		return "", agents.Config{}, nil, err
+		return agents.Config{}, nil, err
 	}
-	return resolvedStore, effective, aliasWarnings(aliases), nil
+	return effective, aliasWarnings(aliases), nil
 }
 
-// overrideAgents applies the --store and --agent-home flags. An empty flag is a
-// no-op, so the defaults flow through unchanged. Flag paths expand only "~"
-// (the shell has already expanded variables) and --agent-home is
-// symlink-resolved so aliases of one directory key state identically.
+// overrideAgents applies the --agent-home flag. An empty flag is a no-op, so
+// the configured agents flow through unchanged. The flag path expands only "~"
+// (the shell has already expanded variables) and is symlink-resolved so
+// aliases of one directory key state identically.
 //
-// Agent directories are then validated: too-broad dirs and dirs overlapping the
-// store are errors (copy mode would recurse into itself), and agents that share
-// a real directory collapse to the first, each dropped agent returned as an
-// alias of the one kept.
-func overrideAgents(storeDir string, cfg agents.Config, storeFlag, agentHomeFlag string) (string, agents.Config, []agentAlias, error) {
+// Agent directories are then validated: too-broad dirs and dirs overlapping
+// any store are errors (copy mode would recurse into itself), and agents that
+// share a real directory collapse to the first, each dropped agent returned as
+// an alias of the one kept.
+func overrideAgents(storeDirs []string, cfg agents.Config, agentHomeFlag string) (agents.Config, []agentAlias, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", agents.Config{}, nil, fmt.Errorf("resolve home directory: %w", err)
-	}
-	if storeFlag != "" {
-		resolved, err := pathutil.Abs(storeFlag)
-		if err != nil {
-			return "", agents.Config{}, nil, err
-		}
-		storeDir = resolved
+		return agents.Config{}, nil, fmt.Errorf("resolve home directory: %w", err)
 	}
 	effectiveHome, err := pathutil.ResolveExisting(home)
 	if err != nil {
-		return "", agents.Config{}, nil, err
+		return agents.Config{}, nil, err
 	}
 	if agentHomeFlag != "" {
 		absolute, err := pathutil.Abs(agentHomeFlag)
 		if err != nil {
-			return "", agents.Config{}, nil, err
+			return agents.Config{}, nil, err
 		}
 		agentHome, err := pathutil.ResolveExisting(absolute)
 		if err != nil {
-			return "", agents.Config{}, nil, err
+			return agents.Config{}, nil, err
 		}
 		cfg, err = rerootAgentsFromHomes(cfg, []string{home, effectiveHome}, agentHome)
 		if err != nil {
-			return "", agents.Config{}, nil, err
+			return agents.Config{}, nil, err
 		}
 		effectiveHome = agentHome
 	}
-	resolvedStore, err := pathutil.ResolveExisting(storeDir)
-	if err != nil {
-		return "", agents.Config{}, nil, err
+	resolvedStores := make([]string, 0, len(storeDirs))
+	for _, storeDir := range storeDirs {
+		resolved, err := pathutil.ResolveExisting(storeDir)
+		if err != nil {
+			return agents.Config{}, nil, err
+		}
+		resolvedStores = append(resolvedStores, resolved)
 	}
 
 	kept := make([]agents.Agent, 0, len(cfg.Agents))
@@ -123,15 +166,17 @@ func overrideAgents(storeDir string, cfg agents.Config, storeFlag, agentHomeFlag
 	for _, agent := range cfg.Agents {
 		resolvedDir, err := pathutil.ResolveExisting(agent.Dir)
 		if err != nil {
-			return "", agents.Config{}, nil, fmt.Errorf("agent %s: %w", agent.Name, err)
+			return agents.Config{}, nil, fmt.Errorf("agent %s: %w", agent.Name, err)
 		}
 		// Check the resolved forms so a symlink alias of home, or a spelling
 		// using "..", cannot slip past the guard.
 		if err := agents.CheckDir(resolvedDir, effectiveHome); err != nil {
-			return "", agents.Config{}, nil, fmt.Errorf("agent %s: %w", agent.Name, err)
+			return agents.Config{}, nil, fmt.Errorf("agent %s: %w", agent.Name, err)
 		}
-		if pathutil.Overlaps(resolvedStore, resolvedDir) {
-			return "", agents.Config{}, nil, fmt.Errorf("agent %s: skills dir %q overlaps the store %q", agent.Name, agent.Dir, storeDir)
+		for index, resolvedStore := range resolvedStores {
+			if pathutil.Overlaps(resolvedStore, resolvedDir) {
+				return agents.Config{}, nil, fmt.Errorf("agent %s: skills dir %q overlaps the store %q", agent.Name, agent.Dir, storeDirs[index])
+			}
 		}
 		if owner, seen := ownerByRealDir[resolvedDir]; seen {
 			aliases = append(aliases, agentAlias{name: agent.Name, owner: owner, realDir: resolvedDir})
@@ -140,5 +185,5 @@ func overrideAgents(storeDir string, cfg agents.Config, storeFlag, agentHomeFlag
 		ownerByRealDir[resolvedDir] = agent.Name
 		kept = append(kept, agent)
 	}
-	return storeDir, agents.Config{Agents: kept}, aliases, nil
+	return agents.Config{Agents: kept, Stores: cfg.Stores}, aliases, nil
 }

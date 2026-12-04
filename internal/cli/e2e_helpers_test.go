@@ -17,6 +17,8 @@ import (
 )
 
 const (
+	defaultStoreEnv = "SM_DEFAULT_STORE_DIR"
+
 	exitOK    = 0
 	exitError = 1
 	exitUsage = 2
@@ -54,6 +56,12 @@ func newEnv(t *testing.T) testEnv {
 	t.Setenv("HOME", environment.home)
 	t.Setenv("XDG_CONFIG_HOME", environment.configHome)
 	t.Setenv("XDG_DATA_HOME", environment.dataHome)
+	// A developer's SM_DEFAULT_STORE_DIR would otherwise replace the store
+	// every test expects under XDG_DATA_HOME.
+	t.Setenv(defaultStoreEnv, "")
+	if err := os.Unsetenv(defaultStoreEnv); err != nil {
+		t.Fatal(err)
+	}
 	// An empty PATH keeps probe from detecting real agent binaries.
 	t.Setenv("PATH", emptyBin)
 	return environment

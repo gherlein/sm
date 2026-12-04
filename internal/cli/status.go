@@ -126,8 +126,8 @@ func classifyAgent(agent agents.Agent, storeNames, unusable map[string]bool, tar
 // doStatus is strictly read-only: it never creates, removes or saves. With
 // orphanScope it also lists state targets no configured agent maps; that is
 // only meaningful when the agent dirs are the configured ones, not re-rooted.
-func doStatus(cfg agents.Config, storeDir, statePath string, orphanScope bool, out io.Writer) error {
-	listing, err := store.Enumerate(storeDir)
+func doStatus(cfg agents.Config, storeDirs []string, statePath string, orphanScope bool, out io.Writer) error {
+	listing, perStore, err := store.EnumerateStores(storeDirs)
 	if err != nil {
 		return err
 	}
@@ -144,9 +144,11 @@ func doStatus(cfg agents.Config, storeDir, statePath string, orphanScope bool, o
 		return err
 	}
 
-	fmt.Fprintf(out, "store: %d skills (%s)\n", len(listing.Skills), storeDir)
-	for _, warning := range listing.Warnings {
-		fmt.Fprintf(out, "warning: %s\n", warning)
+	for _, single := range perStore {
+		fmt.Fprintf(out, "store: %d skills (%s)\n", len(single.Listing.Skills), single.Dir)
+		for _, warning := range single.Listing.Warnings {
+			fmt.Fprintf(out, "warning: %s\n", warning)
+		}
 	}
 	for _, agent := range cfg.Agents {
 		counts, err := classifyAgent(agent, storeNames, unusable, current.Targets[agent.Dir])

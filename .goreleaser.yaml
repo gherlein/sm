@@ -1,7 +1,7 @@
-# GoReleaser v2 configuration. Rehearse a release with
-# `goreleaser release --snapshot --clean` (verified: builds all four platforms and
-# writes dist/homebrew/skills-mapper.rb). `goreleaser check` reports the brews
-# deprecation below as a failure; that is expected and accepted.
+# GoReleaser v2 configuration. Rehearse a release with `make snapshot` (builds
+# everything into dist/ and publishes nothing); publish with `make release`.
+# `goreleaser check` reports the brews deprecation below as a failure; that is
+# expected and accepted.
 version: 2
 
 project_name: skills-mapper
@@ -35,6 +35,40 @@ archives:
 checksum:
   name_template: checksums.txt
 
+# A release takes its version from the vX.Y.Z tag at HEAD. A snapshot would take
+# it from the nearest tag, so `make snapshot` passes version/VERSION (what
+# `sm --version` reports) in SM_VERSION instead; a Debian version must start with
+# a digit.
+snapshot:
+  version_template: "{{ .Env.SM_VERSION }}-SNAPSHOT-{{ .ShortCommit }}"
+
+# Linux packages for amd64 and arm64. CGO is off, so the binaries are static and
+# the packages declare no library dependencies: they install on any Debian or
+# Ubuntu of their architecture.
+nfpms:
+  - id: skills-mapper
+    ids: [sm, ms]
+    package_name: skills-mapper
+    maintainer: "Greg Herlein <gherlein@herlein.com>"
+    homepage: "https://github.com/gherlein/sm"
+    description: |-
+      Map one store of AI agent skills into every coding agent's skills folder
+      sm mirrors one agent-neutral skills store into each coding agent's skills
+      folder (Claude Code, Copilot, pi and others) and keeps it reconciled; ms
+      copies the skills an agent already has into that store.
+    section: utils
+    priority: optional
+    formats:
+      - deb
+    bindir: /usr/bin
+    # The checkout's modes vary (0664 under a group-writable umask); packaged
+    # docs are 0644.
+    contents:
+      - src: README.md
+        dst: /usr/share/doc/skills-mapper/README.md
+        file_info:
+          mode: 0644
+
 changelog:
   sort: asc
 
@@ -56,8 +90,8 @@ brews:
     description: Map one store of AI agent skills into every coding agent's skills folder
     license: ""
     test: |
-      system bin/"sm", "-h"
-      system bin/"ms", "-h"
+      system bin/"sm", "--version"
+      system bin/"ms", "--version"
     install: |
       bin.install "sm"
       bin.install "ms"

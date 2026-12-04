@@ -376,7 +376,7 @@ func printUsage(toolName string) string {
 func installUsage(toolName string) string {
 	return strings.Join([]string{
 		fmt.Sprintf("usage: %s install-skill [-f|--force]", toolName),
-		"  install the carried skill into the store ($XDG_DATA_HOME/skills)",
+		"  install the carried skill into the default store ($SM_DEFAULT_STORE_DIR, else $XDG_DATA_HOME/skills)",
 		"  -f, --force   replace an existing skill of the same name that differs",
 		"exit status: 0 installed or already present, 3 refused (exists and differs; use --force), 1 failure, 2 usage",
 	}, "\n")

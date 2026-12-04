@@ -33,7 +33,8 @@ already have into the store.
 ```mermaid
 flowchart LR
     existing["skills an agent already has<br/>~/.claude/skills"] -- "ms (one-time ingest)" --> store
-    producers["producers<br/>git clone, packages, tools"] -- "write" --> store["store<br/>~/.local/share/skills/&lt;name&gt;"]
+    producers["producers<br/>git clone, packages, tools"] -- "write" --> store["default store<br/>~/.local/share/skills/&lt;name&gt;<br/>(or $SM_DEFAULT_STORE_DIR)"]
+    extras["extra stores<br/>[store] in agents.toml<br/>(read only)"] -- "merged by name" --> store
     store -- "sm sync" --> claude["~/.claude/skills/&lt;name&gt;"]
     store -- "sm sync" --> copilot["~/.copilot/skills/&lt;name&gt;"]
     store -- "sm sync" --> others["pi, oh-my-pi, hax, kit,<br/>or any custom agent"]
@@ -58,7 +59,8 @@ until agents adopt them:
 1. **A standard place for skills.** The
    [Skills Directory Specification](https://github.com/gherlein/skill-embedding-standard/blob/main/SKILLS-DIRECTORY-SPEC.md) proposes one
    agent-neutral store, `$XDG_DATA_HOME/skills/` (by default
-   `~/.local/share/skills/`), with one directory per skill. An agent that reads
+   `~/.local/share/skills/`, or `$SM_DEFAULT_STORE_DIR` when set), with one
+   directory per skill. An agent that reads
    the store directly needs no mapping.
 2. **Tools that carry their own skill.** The
    [Skill Self-Installation Specification](https://github.com/gherlein/skill-embedding-standard/blob/main/SKILL-INSTALL-SPEC.md) proposes that a
@@ -82,12 +84,14 @@ specifications are proposals (drafts), not adopted standards.
 ## Contents
 
 - [Why this exists, and what we propose](#why-this-exists-and-what-we-propose)
+- [Install](#install)
 - [Quick start](#quick-start)
 - [Day to day](#day-to-day)
 - [Examples](#examples)
 - [Map a subset into a folder](#map-a-subset-into-a-folder)
 - [Concepts](#concepts)
 - [Getting skills into the store](#getting-skills-into-the-store)
+- [Multiple stores and the default store location](#multiple-stores-and-the-default-store-location)
 - [Configuring agents](#configuring-agents)
 - [Command reference](#command-reference)
 - [Advanced: `--store`, `--agent-home`, `--copy`](#advanced---store---agent-home---copy)
@@ -100,16 +104,28 @@ specifications are proposals (drafts), not adopted standards.
 - [Tools that carry their own skill](#tools-that-carry-their-own-skill)
 - [Credits](#credits)
 
-## Quick start
+## Install
 
-Requirements: Linux (the only tested platform; macOS builds but is untested), Go 1.26.2 or
-later, `git`, `make`, and `~/.local/bin` on your `PATH`.
+`sm` and `ms` are static binaries for Linux (x86_64 and aarch64). macOS
+binaries are built too but are untested. Every method below installs both, and
+`sm --version` shows which version you have.
 
-The repository is <https://github.com/gherlein/sm>
+### Debian and Ubuntu: install or upgrade in one step
 
-**Install with Homebrew.** Trust the tap first — Homebrew refuses to load
-formulae from an untrusted third-party tap — then install (one formula gives you
-both `sm` and `ms`):
+```sh
+arch=$(dpkg --print-architecture)   # amd64 or arm64
+ver=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/gherlein/sm/releases/latest | sed 's|.*/v||')
+curl -fLO https://github.com/gherlein/sm/releases/download/v${ver}/skills-mapper_${ver}_linux_${arch}.deb
+sudo apt install ./skills-mapper_${ver}_linux_${arch}.deb
+```
+
+This installs the newest release's `skills-mapper` package: `sm` and `ms` into
+`/usr/bin`, and this README into `/usr/share/doc/skills-mapper/`. There is no
+apt repository yet, so run the same lines again to upgrade. `sudo apt remove
+skills-mapper` removes the binaries (see [Uninstall](#uninstall) for the rest).
+`make deb` builds the same packages from a checkout into `dist/`.
+
+### Homebrew
 
 ```sh
 brew tap gherlein/tap
@@ -117,26 +133,53 @@ brew trust gherlein/tap
 brew install skills-mapper
 ```
 
-Then skip to step 2 below. Like everything else here, the Homebrew install is
-tested on Linux only; the formula also lists macOS binaries, which are untested.
+Homebrew refuses to load formulae from a tap it does not trust, so the `brew
+trust` step is required. One formula installs both `sm` and `ms`; `brew upgrade
+skills-mapper` picks up new releases. The formula installs prebuilt static
+binaries that need nothing else: no Go toolchain, no libraries.
 
-**Quick install for Go users.** To install just the two binaries, with no
-checkout, run:
+Prebuilt `.tar.gz` archives holding both binaries (Linux and macOS, amd64 and
+arm64) are also on the [Releases](https://github.com/gherlein/sm/releases) page.
+
+### Go, if you already work in Go
+
+With Go 1.26.2 or later, install the two binaries straight from the module,
+with no checkout:
 
 ```sh
 go install github.com/gherlein/sm/cmd/sm@latest
 go install github.com/gherlein/sm/cmd/ms@latest
 ```
 
-They land in your Go binary directory (`$GOBIN`, or `~/go/bin` by default; put
-it on your `PATH`). Then skip to step 2 below. Building from a checkout (next)
-is the way to get the `make` targets and run the tests.
+They land in `$GOBIN` (`~/go/bin` by default; put it on your `PATH`). Running
+the same lines again upgrades. If you also have a packaged copy, check which one
+runs with `type -a sm`.
 
-**Install the skill that teaches agents to drive these tools.** Both binaries
-carry it inside the executable. Once `sm` is on your `PATH`, run `sm
-install-skill` to write it into the store as `using-skills-mapper` (the `sm
-sync` in step 5 then mirrors it to your agents); `sm print-skill` prints it to
-stdout without installing anything.
+### From a checkout
+
+Needs Go 1.26.2 or later, `git` and `make`:
+
+```sh
+git clone https://github.com/gherlein/sm.git
+cd sm
+make build      # ./bin/sm and ./bin/ms
+make install    # copies both to ~/.local/bin (put it on your PATH)
+```
+
+This is also the way to get the other `make` targets and run the tests (see
+[Development](#development)).
+
+### Then install the carried skill
+
+Both binaries carry a skill, `using-skills-mapper`, that teaches agents to
+drive them. `sm install-skill` writes it into the store, and the next `sm sync`
+mirrors it to your agents. `sm print-skill` prints it without installing
+anything.
+
+## Quick start
+
+This walks through a first setup from a checkout. If you installed with the
+`.deb`, Homebrew or `go install`, skip to step 2.
 
 ```sh
 # 0. Get the source (run everything below from the checkout).
@@ -449,8 +492,12 @@ deleted path does too.
   frontmatter declaring a `name` (and usually a `description`), followed by
   markdown instructions for the agent. Any files beside `SKILL.md` belong to
   the skill.
-- **Store**: one flat directory of skills, `$XDG_DATA_HOME/skills`
-  (`~/.local/share/skills` by default). Each entry's directory name must match
+- **Store**: one flat directory of skills. The **default store** is
+  `$SM_DEFAULT_STORE_DIR` when set, otherwise `$XDG_DATA_HOME/skills`
+  (`~/.local/share/skills` by default); `ms` and `install-skill` write there.
+  `sm` also reads any **extra stores** listed under `[store]` in
+  `agents.toml` (see
+  [Multiple stores](#multiple-stores-and-the-default-store-location)). Each entry's directory name must match
   `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` and equal the frontmatter `name`. Entries
   starting with `.` (such as `.git`) are ignored, so a git checkout works as a
   store. Anything else that does not conform is warned about and not
@@ -560,6 +607,100 @@ The store is filled by whoever produces skills. `sm` only reads it.
 
 Run `sm sync` afterwards to fan the new skills out.
 
+## Multiple stores and the default store location
+
+You can keep master skills in more than one place (a personal folder, a team
+checkout, a mounted share). `sm` reads all of them together, as one store.
+
+```mermaid
+flowchart LR
+    flag{"--store DIR<br/>given?"} -- "yes" --> only["read DIR only<br/>([store] and SM_DEFAULT_STORE_DIR ignored)"]
+    flag -- "no" --> env{"SM_DEFAULT_STORE_DIR<br/>set?"}
+    env -- "yes" --> envstore["default store =<br/>$SM_DEFAULT_STORE_DIR"]
+    env -- "no" --> xdg["default store =<br/>$XDG_DATA_HOME/skills"]
+    envstore --> merge["default store<br/>+ every [store] entry"]
+    xdg --> merge
+    merge --> sync["sm sync / status / map"]
+    only --> sync
+```
+
+### The default store
+
+The **default store** is the one store that is always read by `sm` and the only
+one written to (by `ms`, `sm install-skill` and `ms install-skill`). It is
+chosen in this order:
+
+1. `--store DIR`, when given (on `sm sync`, `sm status`, `sm map`)
+2. otherwise `$SM_DEFAULT_STORE_DIR`, when set
+3. otherwise `$XDG_DATA_HOME/skills` (`~/.local/share/skills`)
+
+```sh
+export SM_DEFAULT_STORE_DIR=~/src/my-skills
+sm sync                 # reads ~/src/my-skills (plus any [store] entries)
+ms ~/.claude/skills     # ingests into ~/src/my-skills
+```
+
+`SM_DEFAULT_STORE_DIR` may start with `~`. If it is set but empty, or is a
+relative path, every command that resolves the default store (`sm sync`,
+`status`, `map` and `clean` without `--store`, `ms`, and `install-skill`) fails
+with an error naming the variable instead of falling back to the XDG location.
+
+### Extra stores: `[store]` in `agents.toml`
+
+```toml
+[store]
+store1 = "~/team-skills"
+store2 = "/mnt/shared/skills"
+
+[agents]
+claude-code = "~/.claude/skills"
+```
+
+- Any number of entries. **The keys are labels only** (`store1`, `store2`, or
+  any name you like) and are ignored; only the folder values matter.
+- Values expand `~` and `$VAR` exactly like agent directories (an unset or
+  empty variable is an error; the result must be absolute).
+- Extra stores are **read only**. `sm sync`, `sm status` and `sm map` read
+  them **in addition to** the default store; nothing writes to them. `ms` and
+  `install-skill` ignore them.
+- Because `ms` and `install-skill` do not look at the extra stores, they can
+  write a skill into the default store that already exists in an extra store
+  (for example `sm install-skill` when `using-skills-mapper` already lives in a
+  team store). The next `sm sync` then refuses with the duplicate-name error
+  below until you delete one of the two copies.
+
+### `--store DIR` means "only DIR"
+
+> **When `--store DIR` is given, `DIR` is the only store read for that run.
+> Every `[store]` entry and `SM_DEFAULT_STORE_DIR` are ignored.**
+
+That keeps the "try another library in isolation" workflow working (see
+[`--store DIR`](#--store-dir)). It also means that running `sm sync --store DIR`
+against your real agents removes links to skills that are only in your other
+stores; the next plain `sm sync` puts them back.
+
+### Rules (checked strictly)
+
+- **One name, one store.** If the same skill name is in two stores (or is a
+  skill in one and a broken entry in another), `sm sync`, `status` and `map`
+  refuse with
+  `skill "<name>" is in more than one store: <path> and <path>; keep it in one store only`
+  and change nothing.
+- **Every listed store must exist.** A missing or unreadable `[store]` folder
+  (for example an unmounted share) is an error and nothing is changed, so a
+  share that is offline never looks like a store whose skills were deleted.
+- **Stores must be separate.** Two entries that resolve to the same folder
+  (including through a symlink), or one store inside another, is an error:
+  `stores <a> and <b> overlap; each store must be a separate directory`.
+- No agent directory may overlap **any** store.
+- The empty-store guard (`--allow-empty`) looks at all stores together: it
+  refuses only when no store has any skill.
+- Moving a skill from one store to another is fine: the next `sm sync`
+  repoints its links (the summary shows `~1`).
+
+`sm status` prints one `store:` line per store, default store first, then the
+extras sorted by path.
+
 ## Configuring agents
 
 `sm` writes only into the agents listed in `~/.config/skills-mapper/agents.toml`
@@ -598,6 +739,13 @@ overwrites an existing file.
 $ sm init
 wrote starter config to ~/.config/skills-mapper/agents.toml
 $ cat ~/.config/skills-mapper/agents.toml
+# Extra folders sm reads skills from, in addition to the default store
+# ($SM_DEFAULT_STORE_DIR if set, else $XDG_DATA_HOME/skills). Keys are labels
+# only. ms and install-skill write only to the default store. These folders
+# are ignored for any run given --store DIR, which reads only DIR.
+# [store]
+# store1 = "~/team-skills"
+
 # Uncomment the agents to mirror skills into.
 [agents]
 # claude-code = "~/.claude/skills"
@@ -612,7 +760,9 @@ With nothing uncommented, `sm sync` prints `no agents enabled in agents.toml`.
 
 ### `agents.toml` format
 
-One table mapping an agent name to its skills directory:
+One table mapping an agent name to its skills directory, plus an optional
+`[store]` table of extra stores (see
+[Multiple stores](#multiple-stores-and-the-default-store-location)):
 
 ```toml
 [agents]
@@ -635,11 +785,12 @@ myagent     = "$MYAGENT_HOME/skills"
 The file is checked strictly, so a mistake fails loudly instead of syncing the
 wrong thing:
 
-- Only the `[agents]` table is allowed. Any other key or table (for example a
-  typo such as `[agent]`) is an error naming the key.
+- Only the `[agents]` and `[store]` tables are allowed. Any other key or table
+  (for example a typo such as `[agent]` or `[stores]`) is an error naming the
+  key.
 - A directory that is `/`, your home directory, or any ancestor of your home is
   refused.
-- A directory that overlaps the store (is it, inside it, or contains it) is
+- A directory that overlaps any store (is it, inside it, or contains it) is
   refused.
 - Two agents whose directories resolve to the same real directory are synced
   once, under the first name alphabetically, with a warning.
@@ -671,12 +822,21 @@ one line per action on stderr. Summaries go to stdout; warnings and errors go
 to stderr. `sm -h`, `sm --help`, `sm help` and `sm <command> -h` print usage.
 Flags accept one or two dashes.
 
+`sm` and `ms` with no arguments (or `-h`) print a full help screen: what the
+tool does, its commands grouped by task with their flags, a quick start or
+examples, and an **on this machine** section resolved live: the default store
+(path, skill count, and whether `SM_DEFAULT_STORE_DIR` set it), the `[store]`
+extras, `agents.toml` with its enabled agents, and the state file. Help only
+reads; a broken `agents.toml` or `SM_DEFAULT_STORE_DIR` is shown on its line
+instead of failing. With no arguments the screen goes to stderr and the exit
+status is `2`; with `-h` it goes to stdout and the exit status is `0`.
+
 | Command | Flag | Meaning |
 | --- | --- | --- |
 | `sm sync` | | Mirror every store skill into every listed agent and reconcile. |
 | | `--dry-run` | Report the counts and warnings; change nothing. |
 | | `--copy` | Copy mode: real directories instead of symlinks. |
-| | `--store DIR` | Use `DIR` as the store. See [Advanced](#advanced---store---agent-home---copy). |
+| | `--store DIR` | Use `DIR` as the only store; `[store]` entries and `SM_DEFAULT_STORE_DIR` are ignored. See [Multiple stores](#multiple-stores-and-the-default-store-location) and [Advanced](#advanced---store---agent-home---copy). |
 | | `--agent-home DIR` | Re-root every agent directory from `$HOME` into `DIR`. |
 | | `--allow-empty` | Let an empty store remove everything `sm` recorded (refused by default). |
 | `sm map <folder> [skill ...]` | | Link (or copy) a named subset of the store into `folder`, taken literally, and reconcile. Name the subset with exactly one of `--profile`, `--from`, or trailing skill names. See [Map a subset into a folder](#map-a-subset-into-a-folder). |
@@ -684,7 +844,7 @@ Flags accept one or two dashes.
 | | `--from PATH` | Read the skill list from the profile file at `PATH`. |
 | | `--copy` | Copy mode: real directories instead of symlinks. |
 | | `--dry-run` | Report the counts; change nothing. |
-| | `--store DIR` | Use `DIR` as the store. |
+| | `--store DIR` | Use `DIR` as the only store; `[store]` entries and `SM_DEFAULT_STORE_DIR` are ignored. |
 | `sm unmap <folder>` | | Remove the links and copies `sm map` placed in `folder` (identity-checked) and forget it; the folder itself stays. Refuses a folder that is not a mapped target. See [Map a subset into a folder](#map-a-subset-into-a-folder). |
 | `sm status` | | Read-only report per agent. Never changes anything. |
 | | `--store DIR`, `--agent-home DIR` | As for `sync`, to inspect that layout. |
@@ -804,6 +964,7 @@ moves its records for you; see
 ```
 $ sm status
 store: 5 skills (~/.local/share/skills)
+store: 2 skills (~/team-skills)
 claude-code    owned=4 missing=1 unmanaged=0 dangling=0  ~/.claude/skills
 copilot        owned=4 missing=1 unmanaged=0 dangling=0  ~/.copilot/skills
 orphaned target: ~/.pi/agent/skills (4 entries)
@@ -816,7 +977,10 @@ orphaned target: ~/.pi/agent/skills (4 entries)
 | `unmanaged` | Store skills whose name is taken by something `sm` did not create (or no longer recognizes); `sm` leaves it alone. |
 | `dangling` | `sm` links that no longer resolve, or records for skills that left the store; `sm sync` removes or repoints them. |
 
-Store warnings (non-conforming entries) are printed after the `store:` line.
+There is one `store:` line per store read: the default store first, then each
+`[store]` entry sorted by path (only `DIR` under `--store DIR`). Store warnings
+(non-conforming entries) are printed after the `store:` line of the store they
+belong to.
 Without `--agent-home`, `status` also lists directories in the state file that
 `agents.toml` no longer maps:
 
@@ -916,7 +1080,9 @@ with `ms: <n> skill(s) could not be written` and exit status `1`.
 
 ### `--store DIR`
 
-Reads skills from `DIR` instead of `~/.local/share/skills`. **On its own it
+Reads skills from `DIR` **only**: the default store, every `[store]` entry in
+`agents.toml` and `SM_DEFAULT_STORE_DIR` are all ignored for that run (see
+[Multiple stores](#multiple-stores-and-the-default-store-location)). **On its own it
 rewrites your real agent directories**: every agent is reconciled against
 `DIR`, so links for skills not in `DIR` are removed and the rest are repointed
 (see the `-v` example above). Running a plain `sm sync` afterwards puts the
@@ -1154,7 +1320,7 @@ store is what the agent gets.
   a fresh temporary folder each time should either `sm unmap` it or run
   `sm clean --orphans` now and then.
 - `sm map` does not yet refuse an empty flag value the way the other verbs do:
-  `--store ""` falls back to the default store and `--profile ""` counts as not
+  `--store ""` falls back to the default store plus the `[store]` entries, and `--profile ""` counts as not
   given.
 - Claude Code signed in with a claude.ai account loads the account's synced
   skills, organization-pushed plugins and its built-in skills on top of
@@ -1193,9 +1359,12 @@ store is what the agent gets.
 
 | Message | Meaning and fix |
 | --- | --- |
-| `warning: read skills store: open <path>: no such file or directory; no changes made`, then `sm: sync failed: read skills store: ...` (`status` prints only `sm: status failed: ...`) | The store does not exist (or `--store` is wrong). Create or fill it, then sync. |
+| `warning: read skills store: open <path>: no such file or directory; no changes made`, then `sm: sync failed: read skills store: ...` (`status` prints only `sm: status failed: ...`) | A store does not exist: the default store, a `[store]` entry (an unmounted share, say), or a wrong `--store`. Create, mount or fix it, then sync. |
 | `sm: sync failed: store <dir> is world-writable; refusing` | Remove write access for others on the store (`chmod o-w <dir>`). Group-writable is accepted. |
-| `store <dir> has no skills, but sm recorded entries for <a> (<n>); refusing to remove them (pass --allow-empty ...)` | An empty store would remove everything. Check the path or disk; pass `--allow-empty` only if you mean it. |
+| `store <dir> has no skills, but sm recorded entries for <a> (<n>); refusing to remove them (pass --allow-empty ...)` (with `[store]` entries: `stores <a>, <b> have no skills, ...`) | An empty store would remove everything. Check the path or disk; pass `--allow-empty` only if you mean it. |
+| `skill "<name>" is in more than one store: <path> and <path>; keep it in one store only` | The same skill name is in two stores (default store and a `[store]` entry, or two entries). Nothing was changed. Delete or rename one copy. |
+| `stores <a> and <b> overlap; each store must be a separate directory` | Two stores are the same folder (perhaps through a symlink, or `SM_DEFAULT_STORE_DIR` also listed under `[store]`), or one is inside the other. Remove the duplicate entry. |
+| `SM_DEFAULT_STORE_DIR is set but empty`, `SM_DEFAULT_STORE_DIR="<x>" is not an absolute path` | Set it to an absolute path (or `~/...`), or unset it to use `$XDG_DATA_HOME/skills`. `ms` prefixes these with `cannot determine default store:`. |
 | `warning: skipping "<name>": illegal skill name (must match ...)` | Rename the store directory to lowercase letters, digits and `-`. |
 | `warning: skipping "<name>": name mismatch, SKILL.md declares "<other>"` | Make the directory name and frontmatter `name` equal. |
 | `warning: skipping "<name>": cannot read SKILL.md: ...`, `SKILL.md has no frontmatter`, `frontmatter has no name`, `frontmatter is not terminated`, `invalid frontmatter in ...`, `exceeds the 1048576 byte limit`, `is not a regular file` | Fix that skill's `SKILL.md`. Plain files in the store are ignored silently. |
@@ -1297,8 +1466,12 @@ mv ~/claude-skills-backup/* ~/.claude/skills/
 #    store is gone: look in ~/claude-skills-backup first, move only what you want.
 #    or: cp -r ~/.local/share/skills/<name> ~/.claude/skills/
 
-# 3. Remove the binaries, config, state and ingest ledger.
-rm ~/.local/bin/sm ~/.local/bin/ms
+# 3. Remove the binaries (whichever way you installed them), config, state and
+#    ingest ledger.
+rm ~/.local/bin/sm ~/.local/bin/ms   # make install
+#  or: sudo apt remove skills-mapper   (.deb)
+#  or: brew uninstall skills-mapper    (Homebrew)
+#  or: rm "$(go env GOPATH)/bin/sm" "$(go env GOPATH)/bin/ms"   (go install)
 rm -r ~/.config/skills-mapper ~/.local/share/skills-mapper
 
 # 4. Optionally remove the store itself.
@@ -1313,7 +1486,8 @@ requires.
 
 | Path | What |
 | --- | --- |
-| `$XDG_DATA_HOME/skills/` | The store. |
+| `$XDG_DATA_HOME/skills/` | The default store, unless `$SM_DEFAULT_STORE_DIR` is set. |
+| `$SM_DEFAULT_STORE_DIR` | Environment variable: relocates the default store for `sm`, `ms` and `install-skill`. Ignored by `sm` when `--store DIR` is given. |
 | `$XDG_CONFIG_HOME/skills-mapper/agents.toml` | Agents to mirror into. |
 | `$XDG_CONFIG_HOME/skills-mapper/profiles/<name>.toml` | `sm map --profile <name>` skill lists (`skills = [...]`). Hand-written; `sm` never creates them. |
 | `$XDG_DATA_HOME/skills-mapper/state.json` | `sm`'s record of the links and copies it owns (`0600`). |
@@ -1340,9 +1514,46 @@ Build and test only through the Makefile (`make help` lists the targets):
 | `make vuln` | Run `govulncheck` (must be installed; not part of `all` or `test`). |
 | `make deps` | Download and tidy dependencies. |
 | `make install` | Install `sm` and `ms` to `~/.local/bin`. |
-| `make clean` | Remove build artifacts. |
+| `make clean` | Remove build artifacts (`bin/` and `dist/`). |
+| `make prereqs` | Install the pinned GoReleaser (v2.18.3) if it is missing. |
+| `make snapshot` | Local GoReleaser run into `dist/`: tarballs, `.deb` packages, Homebrew formula. Publishes nothing. |
+| `make deb` | The `.deb` packages (amd64, arm64) in `dist/`, via `snapshot`. |
+| `make release` | Publish the GitHub release, `.deb` packages and Homebrew formula for the `vX.Y.Z` tag at HEAD. |
 | `make all` | Test, then build. |
 | `make help` | List the targets (also the default). |
+
+### Releasing
+
+Releases are built by [GoReleaser](https://goreleaser.com) from
+`.goreleaser.yaml`: static (CGO off) binaries for Linux and macOS on amd64 and
+arm64, one `.tar.gz` per platform holding both binaries, `.deb` packages for
+Linux amd64 and arm64, checksums, and the Homebrew formula pushed to
+[gherlein/homebrew-tap](https://github.com/gherlein/homebrew-tap).
+`version/VERSION` is the single source of truth for the version: it is embedded
+in both binaries (`sm --version`, `ms --version`).
+
+```sh
+make prereqs      # installs goreleaser if missing
+make snapshot     # builds everything into dist/ and publishes nothing
+```
+
+To release, set `version/VERSION` to the new `X.Y.Z`, commit and push, then tag
+that commit with the same version and run the release:
+
+```sh
+git tag -a vX.Y.Z -m "skills-mapper X.Y.Z"
+git push origin vX.Y.Z
+export GITHUB_TOKEN=$(gh auth token)
+export HOMEBREW_TAP_TOKEN=$GITHUB_TOKEN
+make release
+```
+
+`make release` refuses to run unless both tokens are set and HEAD carries the
+`v` tag matching `version/VERSION`, since that version is what `sm --version`
+reports. Without `HOMEBREW_TAP_TOKEN` the GitHub release would be created but the
+formula push would fail with `401 Bad credentials`. If that happens, do not run
+the release again; open a pull request to the tap with
+`dist/homebrew/Formula/skills-mapper.rb` instead.
 
 Project structure:
 
@@ -1359,7 +1570,10 @@ internal/
   probe/             agent detection and atomic agents.toml update
   skillmeta/         SKILL.md frontmatter reading and the skill name pattern
   state/             state file, identity-based reconcile planner, run lock
-  store/             store enumeration
+  store/             store enumeration, default store resolution, multi-store merge
+  helpinfo/          the live "on this machine" lines in sm and ms help
+skill/               the carried using-skills-mapper skill (embedded), conformance tests
+version/             VERSION, the release version embedded in both binaries
 ```
 
 Specifications and design:
@@ -1384,6 +1598,21 @@ store:
 | --- | --- | --- |
 | <a href="https://github.com/gherlein/gofi"><img src="https://raw.githubusercontent.com/gherlein/gofi/main/images/gofi-logo.png" height="96" alt="gofi logo"></a> | [gofi](https://github.com/gherlein/gofi) | Go command-line tool and library for UniFi controllers: fixed IP assignments, local DNS, clients and networks. |
 | <a href="https://github.com/gherlein/gogl"><img src="https://raw.githubusercontent.com/gherlein/gogl/main/images/gl-gopher-antennas-transparent.png" height="96" alt="gogl logo"></a> | [gogl](https://github.com/gherlein/gogl) | Go command-line tool and library for GL.iNet travel routers running firmware 4.x. |
+
+### Building your own skill-aware tool
+
+The carried `using-skills-mapper` skill includes a language-neutral guide for
+agents building such a tool, plus a check script that verifies it. After
+`sm install-skill`, they are in the store:
+
+- `using-skills-mapper/references/building-skill-aware-tools.md`: the steps,
+  from skill layout and carrying it inside the executable (Go, Rust, C,
+  interpreted languages) to store resolution with `SM_DEFAULT_STORE_DIR`,
+  crash-safe install, `--force`, `print-skill` and exit statuses.
+- `using-skills-mapper/references/check-install-skill.sh`: run
+  `bash ~/.local/share/skills/using-skills-mapper/references/check-install-skill.sh '<tool command>' <skill-name>`.
+  It works in a throwaway `HOME`, prints one `PASS:`/`FAIL:` line per check,
+  and exits `0` only when the tool conforms. `sm` and `ms` both pass it.
 
 ## Credits
 

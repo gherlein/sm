@@ -62,7 +62,7 @@ func TestDoSync_LinksAllSkills(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
 
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -87,14 +87,14 @@ func TestDoSync_LinksAllSkills(t *testing.T) {
 func TestDoSync_ReconcilesRemoved(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(filepath.Join(fixture.storeDir, "beta")); err != nil {
 		t.Fatal(err)
 	}
 
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestDoSync_SkipsUnmanaged(t *testing.T) {
 	}
 	var log bytes.Buffer
 
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
 	if isSymlink(t, handPlaced) {
@@ -149,7 +149,7 @@ func TestDoSync_SkipsUnmanaged(t *testing.T) {
 func TestDoSync_MissingStoreNoChanges(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	stateBefore, err := os.ReadFile(fixture.statePath)
@@ -160,7 +160,7 @@ func TestDoSync_MissingStoreNoChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	_, err = doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err == nil {
 		t.Fatal("expected an error for a missing store")
 	}
@@ -183,7 +183,7 @@ func TestDoSync_DryRunTouchesNothing(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
 
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{DryRun: true}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{DryRun: true}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestDoSync_PartialFailurePersistsProgress(t *testing.T) {
 	}}
 	var log bytes.Buffer
 
-	_, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	_, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err == nil {
 		t.Fatal("expected an error from the read-only agent dir")
 	}
@@ -240,7 +240,7 @@ func TestDoSync_StaleNameNowRealDirSkipped(t *testing.T) {
 	// First run only knows the first agent so alpha is recorded for it alone.
 	firstOnly := agents.Config{Agents: fixture.cfg.Agents[:1]}
 	var log bytes.Buffer
-	if _, err := doSync(firstOnly, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(firstOnly, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatalf("first doSync: %v", err)
 	}
 
@@ -261,7 +261,7 @@ func TestDoSync_StaleNameNowRealDirSkipped(t *testing.T) {
 	}
 
 	log.Reset()
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatalf("second doSync must not fail: %v", err)
 	}
 
@@ -314,7 +314,7 @@ func loadState(t *testing.T, statePath string) state.State {
 func TestDoSync_DoesNotDeleteUserReplacedSymlink(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	linkPath := filepath.Join(fixture.agentDir, "alpha")
@@ -334,7 +334,7 @@ func TestDoSync_DoesNotDeleteUserReplacedSymlink(t *testing.T) {
 	}
 
 	log.Reset()
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestDoSync_DoesNotDeleteUserReplacedSymlink(t *testing.T) {
 func TestDoSync_LostAndUnmanagedWarnsOnce(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	linkPath := filepath.Join(fixture.agentDir, "alpha")
@@ -373,7 +373,7 @@ func TestDoSync_LostAndUnmanagedWarnsOnce(t *testing.T) {
 	}
 
 	log.Reset()
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
 	if count := strings.Count(log.String(), "warning:"); count != 1 {
@@ -394,7 +394,7 @@ func TestDoSync_LostAndUnmanagedWarnsOnce(t *testing.T) {
 func TestDoSync_RepointsLinkWhenStoreChanges(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	newStore := filepath.Join(filepath.Dir(fixture.storeDir), "store-b")
@@ -407,7 +407,7 @@ func TestDoSync_RepointsLinkWhenStoreChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dryRunSummary, err := doSync(fixture.cfg, newStore, fixture.statePath, syncOptions{DryRun: true}, &log)
+	dryRunSummary, err := doSync(fixture.cfg, []string{newStore}, fixture.statePath, syncOptions{DryRun: true}, &log)
 	if err != nil {
 		t.Fatalf("dry-run doSync: %v", err)
 	}
@@ -425,7 +425,7 @@ func TestDoSync_RepointsLinkWhenStoreChanges(t *testing.T) {
 		t.Error("dry run rewrote the state file")
 	}
 
-	summary, err := doSync(fixture.cfg, newStore, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{newStore}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -443,7 +443,7 @@ func TestDoSync_RepointsLinkWhenStoreChanges(t *testing.T) {
 func TestDoSync_RepointsDanglingLinkAfterOldStoreRemoved(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(fixture.storeDir); err != nil {
@@ -452,7 +452,7 @@ func TestDoSync_RepointsDanglingLinkAfterOldStoreRemoved(t *testing.T) {
 	newStore := filepath.Join(filepath.Dir(fixture.storeDir), "store-b")
 	writeSkill(t, newStore, "alpha")
 
-	summary, err := doSync(fixture.cfg, newStore, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{newStore}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -475,7 +475,7 @@ func TestDoSync_KeepsLinksForUnusableStoreEntries(t *testing.T) {
 	requireNonRoot(t, "root can read a mode-0 SKILL.md, so the entry would not be unusable")
 	fixture := newSyncFixture(t, "alpha", "beta", "gamma")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	alphaSkill := filepath.Join(fixture.storeDir, "alpha", "SKILL.md")
@@ -496,7 +496,7 @@ func TestDoSync_KeepsLinksForUnusableStoreEntries(t *testing.T) {
 	}
 
 	log.Reset()
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -538,7 +538,7 @@ func emptyStore(t *testing.T, fixture syncFixture, names ...string) {
 func TestDoSync_EmptyStoreRefusedWithRecordedState(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	emptyStore(t, fixture, "alpha", "beta")
@@ -548,7 +548,7 @@ func TestDoSync_EmptyStoreRefusedWithRecordedState(t *testing.T) {
 	}
 
 	for _, options := range []syncOptions{{}, {DryRun: true}} {
-		_, err = doSync(fixture.cfg, fixture.storeDir, fixture.statePath, options, &log)
+		_, err = doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, options, &log)
 		if err == nil {
 			t.Fatalf("%+v: expected a refusal for an empty store", options)
 		}
@@ -573,12 +573,12 @@ func TestDoSync_EmptyStoreRefusedWithRecordedState(t *testing.T) {
 func TestDoSync_AllowEmptyPrunes(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	emptyStore(t, fixture, "alpha", "beta")
 
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{AllowEmpty: true}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{AllowEmpty: true}, &log)
 	if err != nil {
 		t.Fatalf("doSync --allow-empty: %v", err)
 	}
@@ -596,7 +596,7 @@ func TestDoSync_AllowEmptyPrunes(t *testing.T) {
 func TestDoSync_EmptyStoreWithNoStateIsFine(t *testing.T) {
 	fixture := newSyncFixture(t)
 	var log bytes.Buffer
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -619,7 +619,7 @@ func TestDoSync_ConcurrentSecondRunFailsFast(t *testing.T) {
 	})
 	var log bytes.Buffer
 
-	_, err = doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	_, err = doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	want := "another sm or ms process is running (lock " + fixture.statePath + ".lock)"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
@@ -632,7 +632,7 @@ func TestDoSync_ConcurrentSecondRunFailsFast(t *testing.T) {
 	}
 
 	// A dry run writes nothing, so it needs no lock and still works.
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{DryRun: true}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{DryRun: true}, &log)
 	if err != nil {
 		t.Fatalf("dry run under a held lock: %v", err)
 	}
@@ -645,7 +645,7 @@ func TestDoSync_ConcurrentSecondRunFailsFast(t *testing.T) {
 func TestDoSync_ZeroAgentsMessage(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	summary, err := doSync(agents.Config{}, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(agents.Config{}, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -662,14 +662,14 @@ func TestDoSync_ZeroAgentsMessage(t *testing.T) {
 func TestDoSync_LinkSummaryFormat(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if summary != "sync: fake +2 -0" {
 		t.Errorf("summary %q, want %q", summary, "sync: fake +2 -0")
 	}
-	summary, err = doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err = doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +702,7 @@ func TestDoSync_ProbeErrorStopsAgent(t *testing.T) {
 	}}
 	var log bytes.Buffer
 
-	_, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	_, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err == nil {
 		t.Fatal("expected a probe error from the unreadable agent dir")
 	}
@@ -724,7 +724,7 @@ func TestDoSync_ProbeErrorStopsAgent(t *testing.T) {
 func TestDoSync_EmptyStoreGuardNotDefeatedByUnrelatedUnusableEntries(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	wrongStore := filepath.Join(filepath.Dir(fixture.storeDir), "src")
@@ -733,7 +733,7 @@ func TestDoSync_EmptyStoreGuardNotDefeatedByUnrelatedUnusableEntries(t *testing.
 			t.Fatal(err)
 		}
 	}
-	_, err := doSync(fixture.cfg, wrongStore, fixture.statePath, syncOptions{}, &log)
+	_, err := doSync(fixture.cfg, []string{wrongStore}, fixture.statePath, syncOptions{}, &log)
 	if err == nil || !strings.Contains(err.Error(), "--allow-empty") {
 		t.Fatalf("error = %v, want a refusal mentioning --allow-empty", err)
 	}
@@ -749,7 +749,7 @@ func TestDoSync_EmptyStoreGuardNotDefeatedByUnrelatedUnusableEntries(t *testing.
 	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), filepath.Join(fixture.storeDir, "alpha")); err != nil {
 		t.Fatal(err)
 	}
-	_, err = doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	_, err = doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err == nil || !strings.Contains(err.Error(), "--allow-empty") {
 		t.Fatalf("partial overlap: error = %v, want a refusal mentioning --allow-empty", err)
 	}
@@ -764,7 +764,7 @@ func TestDoSync_EmptyStoreGuardNotDefeatedByUnrelatedUnusableEntries(t *testing.
 	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), filepath.Join(fixture.storeDir, "beta")); err != nil {
 		t.Fatal(err)
 	}
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -786,7 +786,7 @@ func TestDoSync_EmptyStoreGuardNotDefeatedByUnrelatedUnusableEntries(t *testing.
 func TestDoSync_EmptyStoreGuardNotDefeatedByOneNameCollision(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "docs")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	stateBefore, err := os.ReadFile(fixture.statePath)
@@ -801,7 +801,7 @@ func TestDoSync_EmptyStoreGuardNotDefeatedByOneNameCollision(t *testing.T) {
 	}
 
 	for _, options := range []syncOptions{{}, {DryRun: true}} {
-		_, err := doSync(fixture.cfg, work, fixture.statePath, options, &log)
+		_, err := doSync(fixture.cfg, []string{work}, fixture.statePath, options, &log)
 		if err == nil || !strings.Contains(err.Error(), "--allow-empty") {
 			t.Fatalf("%+v: error = %v, want a refusal mentioning --allow-empty", options, err)
 		}
@@ -825,7 +825,7 @@ func TestDoSync_EmptyStoreGuardNotDefeatedByOneNameCollision(t *testing.T) {
 func TestDoSync_DryRunAndRealRunCountsMatchWhenLinkAlreadyGone(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	emptyStore(t, fixture, "beta")
@@ -833,11 +833,11 @@ func TestDoSync_DryRunAndRealRunCountsMatchWhenLinkAlreadyGone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dryRun, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{DryRun: true}, &log)
+	dryRun, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{DryRun: true}, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	real, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	real, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -852,7 +852,7 @@ func TestDoSync_DryRunAndRealRunCountsMatchWhenLinkAlreadyGone(t *testing.T) {
 func TestDoSync_VerboseAbsentLinkReportsDroppedRecordNotUnlinked(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	emptyStore(t, fixture, "beta")
@@ -861,7 +861,7 @@ func TestDoSync_VerboseAbsentLinkReportsDroppedRecordNotUnlinked(t *testing.T) {
 	}
 
 	log.Reset()
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{Verbose: true}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{Verbose: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(log.String(), "unlinked beta") {

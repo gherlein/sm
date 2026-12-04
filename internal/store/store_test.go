@@ -176,6 +176,7 @@ func TestEnumerate_MissingStore(t *testing.T) {
 }
 
 func TestDefaultPath_XDGDefault(t *testing.T) {
+	unsetDefaultStoreEnv(t)
 	t.Setenv("XDG_DATA_HOME", "")
 	path, err := DefaultPath()
 	if err != nil {
@@ -187,6 +188,7 @@ func TestDefaultPath_XDGDefault(t *testing.T) {
 }
 
 func TestDefaultPath_XDGRelativeIgnored(t *testing.T) {
+	unsetDefaultStoreEnv(t)
 	t.Setenv("XDG_DATA_HOME", "relative/dir")
 	path, err := DefaultPath()
 	if err != nil {
@@ -198,6 +200,7 @@ func TestDefaultPath_XDGRelativeIgnored(t *testing.T) {
 }
 
 func TestDefaultPath_XDGSet(t *testing.T) {
+	unsetDefaultStoreEnv(t)
 	t.Setenv("XDG_DATA_HOME", "/data")
 	path, err := DefaultPath()
 	if err != nil {

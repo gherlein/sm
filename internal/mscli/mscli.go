@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/gherlein/sm/internal/carried"
+	"github.com/gherlein/sm/internal/helpinfo"
 	"github.com/gherlein/sm/internal/ingest"
 	"github.com/gherlein/sm/internal/link"
 	"github.com/gherlein/sm/internal/pathutil"
 	"github.com/gherlein/sm/internal/state"
 	"github.com/gherlein/sm/internal/store"
 	"github.com/gherlein/sm/skill"
+	"github.com/gherlein/sm/version"
 )
 
 const (
@@ -59,6 +61,9 @@ func Run(args []string, stdout, stderr io.Writer) (exitCode int) {
 			return carried.RunInstall(carriedSkill(), "ms", args[1:], stdout, stderr)
 		case "print-skill":
 			return carried.RunPrint(carriedSkill(), "ms", args[1:], stdout, stderr)
+		case "--version":
+			fmt.Fprintf(stdout, "ms %s\n", version.Version)
+			return exitOK
 		}
 	}
 
@@ -311,10 +316,22 @@ func splitAtTerminator(args []string) (flagArgs, literalArgs []string) {
 	return args, nil
 }
 
+// printUsage writes ms's help: what it does, usage and examples, flags, where
+// it would write on this machine, and the next step. It only reads; a bad
+// SM_DEFAULT_STORE_DIR is shown in the text rather than failing the help.
 func printUsage(w io.Writer) {
+	fmt.Fprintf(w, "ms %s - copy skills out of an agent's folder into the skills store\n", version.Version)
+	fmt.Fprintln(w, "     (it copies; it never moves or deletes your originals)")
+	fmt.Fprintln(w)
 	fmt.Fprintln(w, "usage: ms [flags] [--] <source> [dest]")
-	fmt.Fprintln(w, "  source  a proprietary agent skills folder")
-	fmt.Fprintln(w, "  dest    destination store (default: the canonical skills store)")
+	fmt.Fprintln(w, "  source  a proprietary agent skills folder, or the agent's home (e.g. ~/.claude)")
+	fmt.Fprintln(w, "  dest    destination store (default: $SM_DEFAULT_STORE_DIR, else $XDG_DATA_HOME/skills)")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "examples")
+	fmt.Fprintln(w, "  ms --dry-run -v ~/.claude/skills    preview what would be copied")
+	fmt.Fprintln(w, "  ms ~/.claude/skills                 copy Claude Code's skills into the store")
+	fmt.Fprintln(w, "  ms --dry-run -v ~/.claude           include skills inside plugin folders (shown as (plugin))")
+	fmt.Fprintln(w)
 	fmt.Fprintln(w, "flags:")
 	fmt.Fprintf(w, "  --format string     source format of the skills tree (default %q)\n", defaultFormat)
 	fmt.Fprintln(w, "  --force             overwrite skills that already exist in the destination")
@@ -322,10 +339,18 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  -v, --verbose       print one line per skill")
 	fmt.Fprintln(w, "  --follow-symlinks   ingest skills reached through symlinks, including ones outside the source tree")
 	fmt.Fprintln(w, "  -h, --help          show this help")
+	fmt.Fprintln(w, "  --version           print the version")
 	fmt.Fprintln(w, "  --                  end of flags; everything after it is a path, even if it starts with '-'")
 	fmt.Fprintln(w, "subcommands (given as the first argument):")
 	fmt.Fprintln(w, "  install-skill [-f|--force]   install the carried skill into the store")
 	fmt.Fprintln(w, "  print-skill                  write the carried skill's SKILL.md to stdout")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "on this machine")
+	fmt.Fprintf(w, "  writes to      %s\n", helpinfo.DefaultStore())
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "after copying: move the originals out of the agent folder, then run 'sm sync'")
+	fmt.Fprintln(w, "so each agent sees the store's copy (see 'sm -h').")
+	fmt.Fprintln(w, "exit status: 0 ok, 1 error, 2 usage, 3 install-skill refused")
 }
 
 // carriedSkill is the one skill this binary embeds and can install or print.

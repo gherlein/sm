@@ -21,6 +21,11 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("XDG_DATA_HOME", dataHome); err != nil {
 		panic(err)
 	}
+	// A developer's SM_DEFAULT_STORE_DIR would otherwise redirect every
+	// default-destination ingest away from XDG_DATA_HOME.
+	if err := os.Unsetenv("SM_DEFAULT_STORE_DIR"); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	if err := os.RemoveAll(dataHome); err != nil {
 		panic(err)

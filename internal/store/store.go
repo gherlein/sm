@@ -40,9 +40,30 @@ type Skill struct {
 	ManifestIdentity fs.FileInfo
 }
 
-// DefaultPath returns $XDG_DATA_HOME/skills, with the data home resolved by
-// pathutil.DataHome (an empty or relative XDG_DATA_HOME is ignored).
+// DefaultStoreEnv names the environment variable that relocates the default
+// store, the one store ms and install-skill write to and sm always reads.
+const DefaultStoreEnv = "SM_DEFAULT_STORE_DIR"
+
+// DefaultPath returns $SM_DEFAULT_STORE_DIR when it is set, otherwise
+// $XDG_DATA_HOME/skills with the data home resolved by pathutil.DataHome (an
+// empty or relative XDG_DATA_HOME is ignored). Unlike XDG_DATA_HOME, a set but
+// empty or relative SM_DEFAULT_STORE_DIR is an error: the user named this
+// variable on purpose, and quietly falling back would sync the wrong store. A
+// leading "~" is expanded so the value can be written as in agents.toml.
 func DefaultPath() (string, error) {
+	if value, isSet := os.LookupEnv(DefaultStoreEnv); isSet {
+		if value == "" {
+			return "", fmt.Errorf("%s is set but empty", DefaultStoreEnv)
+		}
+		expanded, err := pathutil.ExpandTilde(value)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", DefaultStoreEnv, err)
+		}
+		if !filepath.IsAbs(expanded) {
+			return "", fmt.Errorf("%s=%q is not an absolute path", DefaultStoreEnv, value)
+		}
+		return filepath.Clean(expanded), nil
+	}
 	dataHome, err := pathutil.DataHome()
 	if err != nil {
 		return "", err
@@ -100,6 +121,81 @@ func Enumerate(storeDir string) (Listing, error) {
 	sort.Slice(listing.Skills, func(first, second int) bool { return listing.Skills[first].Name < listing.Skills[second].Name })
 	sort.Strings(listing.Unusable)
 	return listing, nil
+}
+
+// StoreListing is one store's own enumeration, kept beside the merged one so
+// callers can report each store separately.
+type StoreListing struct {
+	Dir     string
+	Listing Listing
+}
+
+// EnumerateStores enumerates every store in order and merges the results into
+// one listing, as if they were a single store. A skill name may come from only
+// one store: a name that is a skill in two stores, or a skill in one and an
+// unusable entry in another, is an error naming both, because either choice
+// would silently hide a skill the user keeps. The same unusable name in two
+// stores is not an error since nothing would be linked for it. Any store that
+// cannot be read fails the whole call, so a missing store never looks like a
+// store whose skills were deleted.
+func EnumerateStores(storeDirs []string) (Listing, []StoreListing, error) {
+	var merged Listing
+	perStore := make([]StoreListing, 0, len(storeDirs))
+	// Each map records the path a name was first seen at, for the error.
+	skillSource := make(map[string]string)
+	unusableSource := make(map[string]string)
+	for _, storeDir := range storeDirs {
+		// Enumerate's error already names the store path.
+		listing, err := Enumerate(storeDir)
+		if err != nil {
+			return Listing{}, nil, err
+		}
+		perStore = append(perStore, StoreListing{Dir: storeDir, Listing: listing})
+		for _, skill := range listing.Skills {
+			if previous, seen := skillSource[skill.Name]; seen {
+				return Listing{}, nil, duplicateError(skill.Name, previous, skill.Dir)
+			}
+			if previous, seen := unusableSource[skill.Name]; seen {
+				return Listing{}, nil, duplicateError(skill.Name, previous, skill.Dir)
+			}
+			skillSource[skill.Name] = skill.Dir
+			merged.Skills = append(merged.Skills, skill)
+		}
+		for _, name := range listing.Unusable {
+			here := filepath.Join(storeDir, name)
+			if previous, seen := skillSource[name]; seen {
+				return Listing{}, nil, duplicateError(name, previous, here)
+			}
+			if _, seen := unusableSource[name]; seen {
+				continue
+			}
+			unusableSource[name] = here
+			merged.Unusable = append(merged.Unusable, name)
+		}
+		merged.Warnings = append(merged.Warnings, listing.Warnings...)
+	}
+	sort.Slice(merged.Skills, func(first, second int) bool { return merged.Skills[first].Name < merged.Skills[second].Name })
+	sort.Strings(merged.Unusable)
+	return merged, perStore, nil
+}
+
+func duplicateError(name, first, second string) error {
+	return fmt.Errorf("skill %q is in more than one store: %s and %s; keep it in one store only", name, first, second)
+}
+
+// RequireDistinct refuses a store list in which one store equals or contains
+// another: their skills would be enumerated twice or a nested store would be
+// read as a non-conforming entry of its parent. The paths must already be
+// symlink-resolved, since the comparison is lexical.
+func RequireDistinct(storeDirs []string) error {
+	for first := 0; first < len(storeDirs); first++ {
+		for second := first + 1; second < len(storeDirs); second++ {
+			if pathutil.Overlaps(storeDirs[first], storeDirs[second]) {
+				return fmt.Errorf("stores %s and %s overlap; each store must be a separate directory", storeDirs[first], storeDirs[second])
+			}
+		}
+	}
+	return nil
 }
 
 // RequireNotWorldWritable refuses a store directory (a symlinked one is judged

@@ -1,6 +1,6 @@
 ---
 name: using-skills-mapper
-description: Use when driving the sm and ms CLIs (skills-mapper) to manage AI-agent skills - mirroring one agent-neutral skills store out into each agent's folder (sm sync/status/clean/probe/init), projecting a named subset of the store into one folder such as a sub-agent's run dir (sm map, sm unmap, profiles), ingesting an agent's existing skills into the store (ms), installing or printing the carried skill (sm/ms install-skill and print-skill), editing agents.toml, choosing symlink vs copy mode, using --store/--agent-home, or diagnosing owned/missing/unmanaged/dangling output.
+description: Use when driving the sm and ms CLIs (skills-mapper) to manage AI-agent skills - mirroring one agent-neutral skills store out into each agent's folder (sm sync/status/clean/probe/init), projecting a named subset of the store into one folder such as a sub-agent's run dir (sm map, sm unmap, profiles), ingesting an agent's existing skills into the store (ms), installing or printing the carried skill (sm/ms install-skill and print-skill), editing agents.toml, choosing symlink vs copy mode, using --store/--agent-home, or diagnosing owned/missing/unmanaged/dangling output. Also use when building a tool, in any language, that carries and installs its own skill (implementing install-skill and print-skill so the tool is sm-aware).
 ---
 
 # Using skills-mapper (`sm` and `ms`)
@@ -37,8 +37,11 @@ unsupported). Build with `make build` (produces `./bin/sm` and `./bin/ms`);
 - **Skill**: a directory containing `SKILL.md`, which starts with YAML
   frontmatter declaring a `name` (usually a `description` too), then markdown.
   Files beside `SKILL.md` belong to the skill.
-- **Store**: one flat directory, `$XDG_DATA_HOME/skills` (default
-  `~/.local/share/skills`), one subdirectory per skill. **The directory name
+- **Store**: one flat directory, one subdirectory per skill. The **default
+  store** is `$SM_DEFAULT_STORE_DIR` if set, else `$XDG_DATA_HOME/skills`
+  (default `~/.local/share/skills`); `ms` and `install-skill` write only there.
+  `sm` also reads every **extra store** under `[store]` in `agents.toml` (see
+  [Multiple stores](#multiple-stores)). **The directory name
   must match `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` and must equal the frontmatter
   `name`**, or `sm` skips the entry with a warning. Entries beginning with `.`
   (e.g. `.git`) are ignored, so a git checkout works as a store.
@@ -87,7 +90,8 @@ A profile is a TOML list of store names, `skills = ["rebuild", "lint"]`; a name
 listed twice is used once, with a warning. The folder is literal (no
 `.agents/skills` is appended). An unknown or non-conforming name fails the run
 and places nothing. Re-mapping the same folder with a smaller profile removes
-what left it. `sm map` needs no `agents.toml`. `sm status` lists the folder as
+what left it. `sm map` needs no `agents.toml` (if present, its `[store]`
+extras are read too). `sm status` lists the folder as
 `mapped target`, and neither `sm clean` nor `sm clean --orphans` touches its
 links.
 
@@ -158,6 +162,24 @@ sm sync                        # mirror the store into each agent's folder
 `sm install-skill` and `ms install-skill` install the same skill; run either
 one. Prefer this over copying files by hand — it always writes the correct
 store entry name (`using-skills-mapper`) regardless of where the binary lives.
+
+## Building a skill-aware tool
+
+When writing or changing a tool (any language) so it carries its own skill
+and installs it with `install-skill` / `print-skill`, follow the bundled
+guide and finish with the bundled check script:
+
+- `references/building-skill-aware-tools.md`: ordered steps (skill layout,
+  carrying it inside the executable per language, resolving the store with
+  `SM_DEFAULT_STORE_DIR`, crash-safe install, refuse vs `--force`,
+  `print-skill`, exit statuses).
+- `references/check-install-skill.sh`: run
+  `bash <store>/using-skills-mapper/references/check-install-skill.sh '<tool command>' <skill-name>`;
+  the tool is done only when it prints `all checks passed`.
+
+Both files exist only in the installed skill (`sm install-skill`), not in
+`print-skill` output. Without them, follow the specification directly:
+https://github.com/gherlein/skill-embedding-standard/blob/main/SKILL-INSTALL-SPEC.md
 
 ## Typical workflows
 
@@ -249,6 +271,9 @@ Location: `$XDG_CONFIG_HOME/skills-mapper/agents.toml` (default
 `~/.config/skills-mapper/agents.toml`). Format:
 
 ```toml
+[store]                     # optional: extra read-only stores; keys are labels only
+store1 = "~/team-skills"
+
 [agents]
 claude-code = "/home/you/.claude/skills"
 copilot     = "~/.copilot/skills"
@@ -256,7 +281,8 @@ copilot     = "~/.copilot/skills"
 
 - Values may use a leading `~` and `$VAR`; the result must be absolute. An
   **undefined or empty** `$VAR` is a hard error (never silently `/skills`).
-- Unknown keys or a wrong-shaped `agents` value are rejected loudly.
+- Only `[agents]` and `[store]` are allowed; unknown keys or a wrong-shaped
+  `agents`/`store` value are rejected loudly.
 - A dir that is `$HOME` or an ancestor of it is refused (too broad to manage).
 - Two agents resolving to the same real dir collapse to one (warned).
 
@@ -300,9 +326,28 @@ state targets (directories in state that no configured agent maps).
   **every sync refreshes** owned copies so they track store edits. A dir is a
   mode: switch one by running `sm clean` on it first, then sync in the other mode.
 
+## Multiple stores
+
+Default store precedence: `--store DIR` > `$SM_DEFAULT_STORE_DIR` >
+`$XDG_DATA_HOME/skills`. Without `--store`, `sm sync`/`status`/`map` read the
+default store **plus** every `[store]` value.
+
+- **`--store DIR` reads only `DIR`**: `[store]` entries and
+  `SM_DEFAULT_STORE_DIR` are ignored for that run (a `sync` will prune links to
+  skills that live only in the other stores; a plain `sm sync` restores them).
+- A skill name in two stores is an error (`skill "<name>" is in more than one
+  store: <a> and <b>`); nothing changes. Keep each skill in one store.
+- A missing `[store]` folder (unmounted share) is an error; nothing changes.
+- Stores that are the same folder (incl. via symlink) or nested are an error
+  (`stores <a> and <b> overlap`).
+- `SM_DEFAULT_STORE_DIR` set but empty, or relative, is an error.
+- `sm status` prints one `store:` line per store (default first).
+- Moving a skill between stores is fine: the next sync repoints it (`~1`).
+
 ## Advanced flags
 
-- `--store DIR` (`sync`, `status`, `map`): use a different store than the default.
+- `--store DIR` (`sync`, `status`, `map`): use **only** `DIR` as the store;
+  ignores `[store]` and `SM_DEFAULT_STORE_DIR`.
 - `--agent-home DIR` (`sync`, `status`, `clean`): re-root every agent dir from
   `$HOME` into `DIR` (e.g. `~/.claude/skills` → `DIR/.claude/skills`). Used to
   provision a skills layout for another process launched with `DIR` as its
@@ -337,7 +382,7 @@ state targets (directories in state that no configured agent maps).
 
 | Path | What |
 | --- | --- |
-| `$XDG_DATA_HOME/skills/` | The store |
+| `$XDG_DATA_HOME/skills/` | The default store (unless `$SM_DEFAULT_STORE_DIR` is set) |
 | `$XDG_CONFIG_HOME/skills-mapper/agents.toml` | Agents to mirror into |
 | `$XDG_CONFIG_HOME/skills-mapper/profiles/<name>.toml` | `sm map --profile` skill lists (`skills = [...]`), hand-written |
 | `$XDG_DATA_HOME/skills-mapper/state.json` | `sm`'s record of links/copies it owns (`0600`) |
@@ -357,6 +402,9 @@ existing one you own to `0700`, and so do `sm map` and `sm unmap`.
 | `... is managed by sm in copy mode; run 'sm clean' ...` | Name owned in the other mode. `sm clean` that dir, then sync in the mode you want. |
 | `store ... has no skills, but sm recorded entries ...` | Store looks empty (unmounted? wrong `--store`?). Fix it, or pass `--allow-empty` if truly empty. |
 | `undefined or empty environment variable $X` | An `agents.toml` value used an unset `$VAR`. |
+| `skill "<name>" is in more than one store: ...` | Same name in two stores. Remove one copy. |
+| `stores <a> and <b> overlap; ...` | Duplicate or nested `[store]` entry (or one equal to the default store). Remove it. |
+| `SM_DEFAULT_STORE_DIR is set but empty` / `... is not an absolute path` | Fix or unset the variable. |
 | Store skill skipped as `illegal skill name` / `name mismatch` | Dir name must match the regex **and** equal the frontmatter `name`. |
 | `no agents enabled in agents.toml` | Nothing is uncommented in `agents.toml`; run `sm probe` or edit it. |
 | `install-skill` exits `3` | A different `using-skills-mapper` already in the store; re-run with `--force` to replace it. |

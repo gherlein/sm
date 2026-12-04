@@ -25,7 +25,7 @@ func configFor(dir string) agents.Config {
 
 func syncOrFail(t *testing.T, cfg agents.Config, fixture homeFixture, options syncOptions, log *bytes.Buffer) string {
 	t.Helper()
-	summary, err := doSync(cfg, fixture.storeDir, fixture.statePath, options, log)
+	summary, err := doSync(cfg, []string{fixture.storeDir}, fixture.statePath, options, log)
 	if err != nil {
 		t.Fatalf("doSync %+v: %v (log %q)", options, err, log.String())
 	}
@@ -362,7 +362,7 @@ func TestDoSync_EmptyStoreGuardCountsAdoptedRecords(t *testing.T) {
 	emptyStore(t, fixture.syncFixture, "alpha", "beta")
 
 	for _, options := range []syncOptions{{DryRun: true}, {}} {
-		_, err := doSync(configFor(aliasDir), fixture.storeDir, fixture.statePath, options, &log)
+		_, err := doSync(configFor(aliasDir), []string{fixture.storeDir}, fixture.statePath, options, &log)
 		if err == nil || !strings.Contains(err.Error(), "--allow-empty") {
 			t.Fatalf("%+v: expected the empty-store refusal, got %v", options, err)
 		}
@@ -394,7 +394,7 @@ func TestDoSync_LinkModeRefusesWorldWritableAgentDir(t *testing.T) {
 	}}
 	var log bytes.Buffer
 
-	_, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log)
+	_, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
 	wantText := "refusing target dir " + openDir + ": world-writable (fix with: chmod o-w '" + openDir + "')"
 	wantHint := "sync stops at this agent: fix the directory, or remove agent second from agents.toml"
 	if err == nil || !strings.Contains(err.Error(), "agent second") || !strings.Contains(err.Error(), wantText) || !strings.Contains(err.Error(), wantHint) {
@@ -408,7 +408,7 @@ func TestDoSync_LinkModeRefusesWorldWritableAgentDir(t *testing.T) {
 		t.Error("first agent's progress was not persisted")
 	}
 
-	summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{DryRun: true}, &log)
+	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{DryRun: true}, &log)
 	if err != nil {
 		t.Fatalf("dry run should not check the target dir: %v", err)
 	}

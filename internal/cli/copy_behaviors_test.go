@@ -26,7 +26,7 @@ func assertModeSwitchWarning(t *testing.T, log string) {
 func TestDoSync_ModeSwitchSymlinkThenCopyWarns(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var firstLog bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &firstLog); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &firstLog); err != nil {
 		t.Fatal(err)
 	}
 	entry := filepath.Join(fixture.agentDir, "alpha")
@@ -35,7 +35,7 @@ func TestDoSync_ModeSwitchSymlinkThenCopyWarns(t *testing.T) {
 	}
 
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
 		t.Fatalf("copy sync: %v", err)
 	}
 	assertModeSwitchWarning(t, log.String())
@@ -54,13 +54,13 @@ func TestDoSync_ModeSwitchSymlinkThenCopyWarns(t *testing.T) {
 func TestDoSync_ModeSwitchCopyThenSymlinkWarns(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var firstLog bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{CopyMode: true}, &firstLog); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &firstLog); err != nil {
 		t.Fatal(err)
 	}
 	entry := filepath.Join(fixture.agentDir, "alpha")
 
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatalf("symlink sync: %v", err)
 	}
 	assertModeSwitchWarning(t, log.String())
@@ -83,7 +83,7 @@ func TestDoSync_CopyDryRunReportsRefreshCountWithoutWriting(t *testing.T) {
 	for _, names := range [][]string{{"alpha"}, {"alpha", "beta", "gamma"}} {
 		fixture := newSyncFixture(t, names...)
 		var log bytes.Buffer
-		if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+		if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
 			t.Fatal(err)
 		}
 		// A sentinel inside each copy would be erased by a real refresh, so its survival proves nothing was rewritten.
@@ -98,7 +98,7 @@ func TestDoSync_CopyDryRunReportsRefreshCountWithoutWriting(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		summary, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{CopyMode: true, DryRun: true}, &log)
+		summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true, DryRun: true}, &log)
 		if err != nil {
 			t.Fatalf("dry-run: %v", err)
 		}

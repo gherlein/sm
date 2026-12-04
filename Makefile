@@ -15,6 +15,12 @@ SM_PKG=./cmd/sm
 MS_BIN=ms
 MS_PKG=./cmd/ms
 
+# Release tooling. goreleaser is pinned so every release is built the same way.
+GORELEASER_VERSION := v2.18.3
+# version/VERSION is the single source of truth: embedded in both binaries
+# (sm --version, ms --version) and checked against the release tag.
+SM_VERSION = $(shell cat version/VERSION)
+
 # Print the target list when make is invoked with no target.
 .DEFAULT_GOAL := help
 
@@ -78,7 +84,40 @@ install:
 
 clean:
 	$(GOCLEAN)
-	rm -rf $(BINDIR)
+	rm -rf $(BINDIR) dist
+
+# Installs goreleaser if it is missing. go is a base toolchain that needs a
+# system-level choice (go.dev), so it is checked, not installed.
+prereqs:
+	@command -v $(GOCMD) >/dev/null || { echo "$(GOCMD) is required and not installed"; exit 1; }
+	@command -v goreleaser >/dev/null || { \
+		echo $(GOCMD) install github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION); \
+		$(GOCMD) install github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION) || exit 1; \
+		gobin=$$($(GOCMD) env GOBIN); gobin=$${gobin:-$$($(GOCMD) env GOPATH)/bin}; \
+		command -v goreleaser >/dev/null || { echo "goreleaser installed to $$gobin, which is not on PATH"; exit 1; }; \
+	}
+
+# Everything a release would publish, built into dist/ from the working tree
+# (.goreleaser.yaml). A snapshot takes no version from git, so version/VERSION
+# is passed in.
+snapshot: prereqs
+	SM_VERSION=$(SM_VERSION) goreleaser release --snapshot --clean
+
+deb: snapshot
+	ls -l dist/*.deb
+
+# Only from a clean checkout whose HEAD carries the vX.Y.Z tag matching
+# version/VERSION, which is what sm --version reports. GITHUB_TOKEN publishes
+# the release; HOMEBREW_TAP_TOKEN pushes the formula to gherlein/homebrew-tap
+# (without it the release is created and the tap push fails with 401 Bad
+# credentials).
+release: prereqs
+	@test -n "$$GITHUB_TOKEN" || { echo 'GITHUB_TOKEN is not set: export GITHUB_TOKEN=$$(gh auth token)'; exit 1; }
+	@test -n "$$HOMEBREW_TAP_TOKEN" || { echo 'HOMEBREW_TAP_TOKEN is not set: export HOMEBREW_TAP_TOKEN=$$GITHUB_TOKEN'; exit 1; }
+	@git tag --points-at HEAD | grep -qx "v$(SM_VERSION)" || { \
+		echo "HEAD must be tagged v$(SM_VERSION) (version/VERSION)"; exit 1; \
+	}
+	goreleaser release --clean
 
 help:
 	@echo "skills-mapper (sm, ms) make targets:"
@@ -91,8 +130,12 @@ help:
 	@echo "  make vuln        - Run govulncheck (must be installed; not part of all/test)"
 	@echo "  make deps        - Download and tidy dependencies"
 	@echo "  make install     - Install sm and ms (Homebrew bin if present, else ~/.local/bin)"
-	@echo "  make clean       - Remove build artifacts"
+	@echo "  make clean       - Remove build artifacts (bin/ and dist/)"
+	@echo "  make prereqs     - Install goreleaser $(GORELEASER_VERSION) if missing"
+	@echo "  make snapshot    - Local GoReleaser run into dist/: tarballs, .debs, formula; publishes nothing"
+	@echo "  make deb         - .deb packages (amd64, arm64) in dist/, via snapshot"
+	@echo "  make release     - Publish GitHub release + .debs + Homebrew formula for the vX.Y.Z tag at HEAD"
 	@echo "  make all         - Run tests then build"
 	@echo "  make help        - Show this help message"
 
-.PHONY: all build test run-tests fmt vet lint vuln deps install clean help
+.PHONY: all build test run-tests fmt vet lint vuln deps install clean prereqs snapshot deb release help

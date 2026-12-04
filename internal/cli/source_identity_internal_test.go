@@ -56,7 +56,7 @@ func TestDoSync_CopyRefusesSkillSwappedAfterEnumeration(t *testing.T) {
 	}
 
 	var log bytes.Buffer
-	_, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{CopyMode: true}, &log)
+	_, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log)
 	if err == nil || !strings.Contains(err.Error(), "source changed since it was validated") {
 		t.Fatalf("doSync err = %v, want a source-changed refusal", err)
 	}
@@ -109,7 +109,7 @@ func TestDoSync_CopyRefusesManifestSwappedAfterEnumeration(t *testing.T) {
 	}
 
 	var log bytes.Buffer
-	_, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{CopyMode: true}, &log)
+	_, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log)
 	if err == nil || !strings.Contains(err.Error(), "SKILL.md changed since it was validated") {
 		t.Fatalf("doSync err = %v, want a manifest-changed refusal", err)
 	}

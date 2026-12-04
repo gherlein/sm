@@ -75,17 +75,19 @@ func (counts syncCounts) format(agentName string, copyMode bool) string {
 // saved, and both the summary and the joined per-skill errors are returned.
 // Any other error (probe, identity, state, lock) stops the run and returns an
 // empty summary.
-func doSync(cfg agents.Config, storeDir, statePath string, opts syncOptions, log io.Writer) (summary string, err error) {
+func doSync(cfg agents.Config, storeDirs []string, statePath string, opts syncOptions, log io.Writer) (summary string, err error) {
 	if len(cfg.Agents) == 0 {
 		return noAgentsMessage, nil
 	}
-	listing, err := store.Enumerate(storeDir)
+	listing, _, err := store.EnumerateStores(storeDirs)
 	if err != nil {
 		fmt.Fprintf(log, "warning: %v; no changes made\n", err)
 		return "", err
 	}
-	if err := store.RequireNotWorldWritable(storeDir); err != nil {
-		return "", err
+	for _, storeDir := range storeDirs {
+		if err := store.RequireNotWorldWritable(storeDir); err != nil {
+			return "", err
+		}
 	}
 	afterEnumerate(listing)
 	for _, warning := range listing.Warnings {
@@ -123,7 +125,7 @@ func doSync(cfg agents.Config, storeDir, statePath string, opts syncOptions, log
 		}
 	}
 	if !opts.AllowEmpty {
-		if err := refuseEmptyStore(cfg, current, listing, storeDir, opts.CopyMode); err != nil {
+		if err := refuseEmptyStore(cfg, current, listing, storeDirs, opts.CopyMode); err != nil {
 			// Adoption already said it happened, so it is kept; a refusal
 			// with nothing adopted leaves the state file byte-identical.
 			if adoptedAny && !opts.DryRun {
@@ -268,7 +270,7 @@ func ownLedger(current *state.State, dir string, copyMode bool) map[string]strin
 // store with a temporary problem, and those records are all kept by
 // plannable, so nothing is pruned. Only the ledger this mode reconciles
 // matters, since the other mode's entries are never pruned by this sync.
-func refuseEmptyStore(cfg agents.Config, current state.State, listing store.Listing, storeDir string, copyMode bool) error {
+func refuseEmptyStore(cfg agents.Config, current state.State, listing store.Listing, storeDirs []string, copyMode bool) error {
 	if len(listing.Skills) > 0 {
 		return nil
 	}
@@ -291,8 +293,12 @@ func refuseEmptyStore(cfg agents.Config, current state.State, listing store.List
 	if len(affected) == 0 {
 		return nil
 	}
-	return fmt.Errorf("store %s has no skills, but sm recorded entries for %s; refusing to remove them (pass --allow-empty if the store is meant to be empty)",
-		storeDir, strings.Join(affected, ", "))
+	subject := "store " + storeDirs[0] + " has"
+	if len(storeDirs) > 1 {
+		subject = "stores " + strings.Join(storeDirs, ", ") + " have"
+	}
+	return fmt.Errorf("%s no skills, but sm recorded entries for %s; refusing to remove them (pass --allow-empty if the store is meant to be empty)",
+		subject, strings.Join(affected, ", "))
 }
 
 // recordsOnly reports whether every name the ledger records is in names.

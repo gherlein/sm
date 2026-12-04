@@ -69,10 +69,11 @@ func TestApplyOverrides_StoreFlagTilde(t *testing.T) {
 	if err != nil {
 		t.Fatalf("home: %v", err)
 	}
-	storeDir, _, _, err := applyOverrides("/default/store", agents.Config{}, "~/alternate-skills", "")
+	storeDirs, err := resolveStores(agents.Config{}, "~/alternate-skills")
 	if err != nil {
-		t.Fatalf("applyOverrides: %v", err)
+		t.Fatalf("resolveStores: %v", err)
 	}
+	storeDir := storeDirs[0]
 	// The home directory itself may be a symlink, so compare resolved forms.
 	resolvedHome, err := filepath.EvalSymlinks(home)
 	if err != nil {
@@ -84,10 +85,11 @@ func TestApplyOverrides_StoreFlagTilde(t *testing.T) {
 }
 
 func TestApplyOverrides_StoreRelativeMadeAbsolute(t *testing.T) {
-	storeDir, _, _, err := applyOverrides("/default/store", agents.Config{}, "relative/skills", "")
+	storeDirs, err := resolveStores(agents.Config{}, "relative/skills")
 	if err != nil {
-		t.Fatalf("applyOverrides: %v", err)
+		t.Fatalf("resolveStores: %v", err)
 	}
+	storeDir := storeDirs[0]
 	if !filepath.IsAbs(storeDir) {
 		t.Errorf("storeDir = %q, want an absolute path", storeDir)
 	}
@@ -101,17 +103,18 @@ func TestApplyOverrides_DoesNotExpandEnvInFlags(t *testing.T) {
 	t.Setenv("SM_TEST_BASE", "/data/root")
 	home := realTempDir(t)
 
-	storeDir, _, _, err := applyOverrides("/default/store", agents.Config{}, "$SM_TEST_BASE/skills", "")
+	storeDirs, err := resolveStores(agents.Config{}, "$SM_TEST_BASE/skills")
 	if err != nil {
-		t.Fatalf("applyOverrides store: %v", err)
+		t.Fatalf("resolveStores: %v", err)
 	}
+	storeDir := storeDirs[0]
 	if want := filepath.Join(workingDirectory, "$SM_TEST_BASE", "skills"); storeDir != want {
 		t.Errorf("storeDir = %q, want the literal relative path %q", storeDir, want)
 	}
 
 	cfg := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: filepath.Join(home, ".a", "skills")}}}
 	t.Setenv("HOME", home)
-	_, rerooted, _, err := applyOverrides("/default/store", cfg, "", "$SM_SURELY_UNSET")
+	rerooted, _, err := applyOverrides([]string{"/default/store"}, cfg, "$SM_SURELY_UNSET")
 	if err != nil {
 		t.Fatalf("applyOverrides agent-home: %v", err)
 	}
@@ -140,11 +143,11 @@ func TestApplyOverrides_AgentHomeSymlinkAliasesResolveToSameDir(t *testing.T) {
 	t.Setenv("HOME", home)
 	cfg := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: filepath.Join(home, ".a", "skills")}}}
 
-	_, viaAlias, _, err := applyOverrides("/default/store", cfg, "", alias)
+	viaAlias, _, err := applyOverrides([]string{"/default/store"}, cfg, alias)
 	if err != nil {
 		t.Fatalf("alias: %v", err)
 	}
-	_, viaReal, _, err := applyOverrides("/default/store", cfg, "", realBox)
+	viaReal, _, err := applyOverrides([]string{"/default/store"}, cfg, realBox)
 	if err != nil {
 		t.Fatalf("real: %v", err)
 	}
@@ -172,7 +175,7 @@ func TestApplyOverrides_DuplicateAgentDirsCollapsed(t *testing.T) {
 		{Name: "gamma", Dir: filepath.Join(root, "own")},
 		{Name: "delta", Dir: realDir},
 	}}
-	_, got, warnings, err := applyOverrides(filepath.Join(root, "store"), cfg, "", "")
+	got, warnings, err := applyOverrides([]string{filepath.Join(root, "store")}, cfg, "")
 	if err != nil {
 		t.Fatalf("applyOverrides: %v", err)
 	}
@@ -203,7 +206,7 @@ func TestApplyOverrides_RejectsAgentDirOverlappingStore(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			cfg := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: testCase.agentDir}}}
-			_, _, _, err := applyOverrides(store, cfg, "", "")
+			_, _, err := applyOverrides([]string{store}, cfg, "")
 			if err == nil {
 				t.Fatal("expected an overlap error")
 			}
@@ -225,7 +228,7 @@ func TestApplyOverrides_RejectsOverlapThroughSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: filepath.Join(alias, "agent")}}}
-	if _, _, _, err := applyOverrides(store, cfg, "", ""); err == nil {
+	if _, _, err := applyOverrides([]string{store}, cfg, ""); err == nil {
 		t.Fatal("expected an overlap error through a symlink alias")
 	}
 }
@@ -235,7 +238,7 @@ func TestApplyOverrides_RejectsAgentDirThatIsHomeOrRoot(t *testing.T) {
 	t.Setenv("HOME", root)
 	for _, dir := range []string{"/", root} {
 		cfg := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: dir}}}
-		if _, _, _, err := applyOverrides(filepath.Join(t.TempDir(), "store"), cfg, "", ""); err == nil {
+		if _, _, err := applyOverrides([]string{filepath.Join(t.TempDir(), "store")}, cfg, ""); err == nil {
 			t.Errorf("dir %q: expected an error", dir)
 		}
 	}
@@ -245,11 +248,11 @@ func TestApplyOverrides_SiblingStorePrefixIsNotOverlap(t *testing.T) {
 	root := realTempDir(t)
 	store := filepath.Join(root, "store")
 	sibling := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: filepath.Join(root, "store2")}}}
-	if _, _, _, err := applyOverrides(store, sibling, "", ""); err != nil {
+	if _, _, err := applyOverrides([]string{store}, sibling, ""); err != nil {
 		t.Errorf("store2 next to store must be allowed: %v", err)
 	}
 	inside := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: filepath.Join(store, "x")}}}
-	if _, _, _, err := applyOverrides(store, inside, "", ""); err == nil {
+	if _, _, err := applyOverrides([]string{store}, inside, ""); err == nil {
 		t.Error("agent dir inside store must be refused")
 	}
 }
@@ -268,7 +271,7 @@ func TestApplyOverrides_RejectsSymlinkAliasOfHome(t *testing.T) {
 	store := filepath.Join(root, "store")
 	for _, dir := range []string{alias, filepath.Join(home, "sub", ".."), root} {
 		cfg := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: dir}}}
-		if _, _, _, err := applyOverrides(store, cfg, "", ""); err == nil {
+		if _, _, err := applyOverrides([]string{store}, cfg, ""); err == nil {
 			t.Errorf("agent dir %q resolves to or above home: expected an error", dir)
 		}
 	}
@@ -287,11 +290,11 @@ func TestApplyOverrides_SymlinkedHomeIsHandled(t *testing.T) {
 	t.Setenv("HOME", linkedHome)
 	store := filepath.Join(root, "store")
 	// The real directory is HOME; the symlinked spelling is what HOME holds.
-	if _, _, _, err := applyOverrides(store, agents.Config{Agents: []agents.Agent{{Name: "a", Dir: realHome}}}, "", ""); err == nil {
+	if _, _, err := applyOverrides([]string{store}, agents.Config{Agents: []agents.Agent{{Name: "a", Dir: realHome}}}, ""); err == nil {
 		t.Error("real spelling of a symlinked HOME must be refused")
 	}
 	ok := agents.Config{Agents: []agents.Agent{{Name: "a", Dir: filepath.Join(linkedHome, ".a", "skills")}}}
-	if _, _, _, err := applyOverrides(store, ok, "", ""); err != nil {
+	if _, _, err := applyOverrides([]string{store}, ok, ""); err != nil {
 		t.Errorf("a dir below a symlinked HOME must be allowed: %v", err)
 	}
 }
@@ -314,7 +317,7 @@ func TestApplyOverrides_AgentHomeAgreesForBothHomeSpellings(t *testing.T) {
 
 	for _, spelling := range []string{linkedHome, realHome} {
 		cfg := agents.Config{Agents: []agents.Agent{{Name: "claude-code", Dir: filepath.Join(spelling, ".claude", "skills")}}}
-		_, effective, _, err := applyOverrides(filepath.Join(root, "store"), cfg, "", agentHome)
+		effective, _, err := applyOverrides([]string{filepath.Join(root, "store")}, cfg, agentHome)
 		if err != nil {
 			t.Fatalf("spelling %s: %v", spelling, err)
 		}

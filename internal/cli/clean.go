@@ -462,16 +462,16 @@ func cleanTarget(current *state.State, agent agents.Agent, statePath string, out
 
 func runStatus(ctx commandContext) int {
 	flags := flag.NewFlagSet("status", flag.ContinueOnError)
-	storeFlag := flags.String("store", "", "override the canonical skills store (default $XDG_DATA_HOME/skills)")
+	storeFlag := flags.String("store", "", storeFlagUsage)
 	agentHomeFlag := flags.String("agent-home", "", "re-root every agent's skills dir from $HOME into this directory")
 	if code, done := parseFlags(flags, ctx); done {
 		return code
 	}
-	resolved, ok := resolvePaths(ctx)
+	resolved, ok := resolvePaths(ctx, *storeFlag)
 	if !ok {
 		return exitError
 	}
-	storeDir, cfg, warnings, err := applyOverrides(resolved.storeDir, resolved.cfg, *storeFlag, *agentHomeFlag)
+	cfg, warnings, err := applyOverrides(resolved.storeDirs, resolved.cfg, *agentHomeFlag)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
@@ -482,7 +482,7 @@ func runStatus(ctx commandContext) int {
 	// Re-rooted agent dirs never match the state keys of the real ones, so
 	// orphans are only meaningful against the configured directories.
 	orphanScope := *agentHomeFlag == ""
-	if err := doStatus(cfg, storeDir, resolved.statePath, orphanScope, ctx.stdout); err != nil {
+	if err := doStatus(cfg, resolved.storeDirs, resolved.statePath, orphanScope, ctx.stdout); err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: status failed: %s\n", pathutil.PrintableLines(err.Error()))
 		return exitError
 	}
@@ -501,11 +501,11 @@ func runClean(ctx commandContext) int {
 		fmt.Fprintln(ctx.stderr, "sm: clean: --orphans cannot be combined with --agent or --agent-home")
 		return exitUsage
 	}
-	resolved, ok := resolvePaths(ctx)
+	resolved, ok := resolvePaths(ctx, "")
 	if !ok {
 		return exitError
 	}
-	_, cfg, aliases, err := overrideAgents(resolved.storeDir, resolved.cfg, "", *agentHomeFlag)
+	cfg, aliases, err := overrideAgents(resolved.storeDirs, resolved.cfg, *agentHomeFlag)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError

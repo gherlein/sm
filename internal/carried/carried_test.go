@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/gherlein/sm/internal/carried"
+	"github.com/gherlein/sm/internal/store"
 	"github.com/gherlein/sm/skill"
 )
 
@@ -35,6 +36,11 @@ func storeRoot(t *testing.T) (storeDir, parent string) {
 	t.Helper()
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
+	// A developer's SM_DEFAULT_STORE_DIR would otherwise replace this store.
+	t.Setenv(store.DefaultStoreEnv, "")
+	if err := os.Unsetenv(store.DefaultStoreEnv); err != nil {
+		t.Fatal(err)
+	}
 	return filepath.Join(data, "skills"), data
 }
 

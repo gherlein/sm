@@ -13,8 +13,8 @@ import (
 	"github.com/gherlein/sm/internal/carried"
 	"github.com/gherlein/sm/internal/pathutil"
 	"github.com/gherlein/sm/internal/state"
-	"github.com/gherlein/sm/internal/store"
 	"github.com/gherlein/sm/skill"
+	"github.com/gherlein/sm/version"
 )
 
 const (
@@ -125,6 +125,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return exitOK
+	case "--version", "version":
+		fmt.Fprintf(stdout, "sm %s\n", version.Version)
+		return exitOK
 	}
 	selected, known := commands[remaining[0]]
 	if !known {
@@ -133,17 +136,6 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	return selected.run(commandContext{args: remaining[1:], verbose: verbose, stdout: stdout, stderr: stderr})
-}
-
-func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: sm [-v] <command> [flags]")
-	fmt.Fprintln(w, "       sm -h | --help | help")
-	fmt.Fprintln(w, "commands:")
-	for _, name := range sortedCommandNames() {
-		fmt.Fprintf(w, "  %-13s %s\n", name, commands[name].summary)
-		fmt.Fprintf(w, "  %-13s   flags: %s\n", "", commands[name].flagSummary)
-	}
-	fmt.Fprintln(w, "run 'sm <command> -h' for per-command flag help")
 }
 
 // parseFlags parses a subcommand's arguments. The second result is true when
@@ -222,7 +214,7 @@ func runSync(ctx commandContext) int {
 	flags := flag.NewFlagSet("sync", flag.ContinueOnError)
 	dryRun := flags.Bool("dry-run", false, "report changes without making them")
 	copyMode := flags.Bool("copy", false, "materialize real copied directories instead of symlinks (for sandboxed/container homes)")
-	storeFlag := flags.String("store", "", "override the canonical skills store (default $XDG_DATA_HOME/skills)")
+	storeFlag := flags.String("store", "", storeFlagUsage)
 	agentHomeFlag := flags.String("agent-home", "", "re-root every agent's skills dir from $HOME into this directory")
 	allowEmpty := flags.Bool("allow-empty", false, "let a store with no skills remove every entry sm recorded (refused by default)")
 	if code, done := parseFlags(flags, ctx); done {
@@ -239,7 +231,7 @@ func runSync(ctx commandContext) int {
 		fmt.Fprint(ctx.stderr, loadFailure(err))
 		return exitError
 	}
-	storeDir, err := store.DefaultPath()
+	storeDirs, err := resolveStores(cfg, *storeFlag)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
@@ -250,7 +242,7 @@ func runSync(ctx commandContext) int {
 		return exitError
 	}
 
-	storeDir, cfg, warnings, err := applyOverrides(storeDir, cfg, *storeFlag, *agentHomeFlag)
+	cfg, warnings, err := applyOverrides(storeDirs, cfg, *agentHomeFlag)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
@@ -266,7 +258,7 @@ func runSync(ctx commandContext) int {
 		}
 	}
 	options := syncOptions{CopyMode: *copyMode, DryRun: *dryRun, Verbose: ctx.verbose, AllowEmpty: *allowEmpty}
-	summary, err := doSync(cfg, storeDir, statePath, options, ctx.stderr)
+	summary, err := doSync(cfg, storeDirs, statePath, options, ctx.stderr)
 	// A run whose only failures were isolated per-skill copy errors still
 	// returns its summary, so what did happen is reported before the errors.
 	if summary != "" {
@@ -284,13 +276,14 @@ func runSync(ctx commandContext) int {
 // resolvedPaths bundles the defaults the read/remove commands share with sync.
 type resolvedPaths struct {
 	cfg       agents.Config
-	storeDir  string
+	storeDirs []string
 	statePath string
 }
 
-// resolvePaths loads the agent config and resolves the store and state
-// locations, reporting any failure on stderr.
-func resolvePaths(ctx commandContext) (resolvedPaths, bool) {
+// resolvePaths loads the agent config and resolves the stores (honoring a
+// --store override, empty when not given) and the state location, reporting
+// any failure on stderr.
+func resolvePaths(ctx commandContext, storeFlag string) (resolvedPaths, bool) {
 	configPath, err := agents.DefaultConfigPath()
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
@@ -301,7 +294,7 @@ func resolvePaths(ctx commandContext) (resolvedPaths, bool) {
 		fmt.Fprint(ctx.stderr, loadFailure(err))
 		return resolvedPaths{}, false
 	}
-	storeDir, err := store.DefaultPath()
+	storeDirs, err := resolveStores(cfg, storeFlag)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return resolvedPaths{}, false
@@ -311,7 +304,7 @@ func resolvePaths(ctx commandContext) (resolvedPaths, bool) {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return resolvedPaths{}, false
 	}
-	return resolvedPaths{cfg: cfg, storeDir: storeDir, statePath: statePath}, true
+	return resolvedPaths{cfg: cfg, storeDirs: storeDirs, statePath: statePath}, true
 }
 
 func runInit(ctx commandContext) int {

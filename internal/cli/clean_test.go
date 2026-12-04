@@ -169,7 +169,7 @@ func TestDoClean_RecordedNameReplacedByRealDir(t *testing.T) {
 func TestDoClean_LeavesUserReplacedRecordedLink(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	linkPath := filepath.Join(fixture.agentDir, "alpha")
@@ -212,7 +212,7 @@ func TestDoClean_LeavesUserReplacedRecordedLink(t *testing.T) {
 func TestDoClean_RespectsLock(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := state.Lock(fixture.statePath, stateLockHolder)
@@ -299,7 +299,7 @@ func TestDoClean_OrphansRemovesIdentityCheckedEntries(t *testing.T) {
 func TestDoClean_OrphansNoneFound(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -404,7 +404,7 @@ func TestDoClean_OrphansLeavesProvisionedAgentHomeTargets(t *testing.T) {
 	provisionedDir := filepath.Join(containerHome, ".claude", "skills")
 	provisioned := agents.Config{Agents: []agents.Agent{{Name: "fake", Dir: provisionedDir}}}
 	var log bytes.Buffer
-	if _, err := doSync(provisioned, fixture.storeDir, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := doSync(provisioned, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	stateBefore, err := os.ReadFile(fixture.statePath)
@@ -541,7 +541,7 @@ func TestDoClean_OrphansMergesVerifiedAliasRecordsIntoLiveKey(t *testing.T) {
 	}
 
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
 	if strings.Contains(log.String(), "alpha exists and is not managed by sm") {

@@ -4,7 +4,9 @@
 - **Date:** 2026-10-20; `sm map` added 2026-11-14 (design:
   [`superpowers/specs/2026-11-13-sm-store-select-design.md`](superpowers/specs/2026-11-13-sm-store-select-design.md));
   `sm unmap` and the `clean --orphans` sweep of deleted map folders added
-  2026-11-15.
+  2026-11-15; multiple stores (`[store]`) and `SM_DEFAULT_STORE_DIR` added
+  2026-12-04 (design:
+  [`superpowers/specs/2026-12-04-multi-store-design.md`](superpowers/specs/2026-12-04-multi-store-design.md)).
 
 See [`../VISION.md`](../VISION.md) for the problem and solution,
 [`SKILLS-DIRECTORY-SPEC.md`](https://github.com/gherlein/skill-embedding-standard/blob/main/SKILLS-DIRECTORY-SPEC.md) for the
@@ -35,9 +37,11 @@ skills an agent already has into the store (see [`ms`](#ms--ingest-into-the-stor
 
 ## Scope (v1)
 
-- **Global store.** One store at `$XDG_DATA_HOME/skills/`, fanned out by `sync`
-  into each agent's user-global skills directory, and projected by `map` into
-  any folder the caller names.
+- **Global store.** One logical store, fanned out by `sync` into each agent's
+  user-global skills directory, and projected by `map` into any folder the
+  caller names. It is the **default store** (`$SM_DEFAULT_STORE_DIR` when set,
+  else `$XDG_DATA_HOME/skills/`) merged with any **extra stores** listed under
+  `[store]` in `agents.toml`; see [Stores](#stores-default-extras-and---store).
 - **Linux and macOS.** Linux is tested; macOS builds but is untested. Symlink
   fan-out by default, with a **`--copy` mode** that materializes real
   directories for sandbox and container homes a symlink cannot reach into.
@@ -61,7 +65,8 @@ skills an agent already has into the store (see [`ms`](#ms--ingest-into-the-stor
 
 `sm sync` runs these steps:
 
-1. **enumerate** — list the conforming skill directories in the store.
+1. **enumerate** — list the conforming skill directories in every store and
+   merge them by name (a name in two stores is an error).
 2. **adopt** — move identity-verified records from other spellings of an
    agent's directory to the spelling `agents.toml` uses now.
 3. **guard** — refuse an empty store that would prune everything recorded.
@@ -73,7 +78,8 @@ skills an agent already has into the store (see [`ms`](#ms--ingest-into-the-stor
 ```mermaid
 flowchart TD
     T["agents.toml<br/>validated, aliases collapsed"] --> EN
-    ST["$XDG_DATA_HOME/skills<br/>canonical store"] --> EN["enumerate<br/>skills + unusable entries"]
+    ST["default store<br/>$SM_DEFAULT_STORE_DIR or $XDG_DATA_HOME/skills"] --> EN["enumerate and merge<br/>skills + unusable entries"]
+    XS["[store] extras<br/>(read only)"] --> EN
     EN --> LK["take state lock<br/>(not in dry run)"]
     LK --> LD["load state.json<br/>version 1 only"]
     LD --> AD["adopt alias records<br/>(identity-verified)"]
@@ -84,17 +90,70 @@ flowchart TD
     AP --> SV["save state atomically"]
 ```
 
-There is no discover-across-sources step and no collision/resolve step: the flat
-store (one directory per skill) makes each skill name unique by construction.
+There is no collision/resolve step: each flat store (one directory per skill)
+makes a skill name unique within it, and a name found in more than one store is
+refused outright rather than resolved by precedence.
+
+## Stores: default, extras, and `--store`
+
+```mermaid
+flowchart LR
+    F{"--store DIR?"} -- "yes" --> O["stores = [DIR]"]
+    F -- "no" --> E{"SM_DEFAULT_STORE_DIR set?"}
+    E -- "yes" --> D1["default = $SM_DEFAULT_STORE_DIR"]
+    E -- "no" --> D2["default = $XDG_DATA_HOME/skills"]
+    D1 --> M["stores = [default] + sorted([store] values)"]
+    D2 --> M
+```
+
+- **Default store.** The one store every tool agrees on and the only one
+  written to (`ms`, `sm install-skill`, `ms install-skill`). Resolved by
+  `store.DefaultPath`: `$SM_DEFAULT_STORE_DIR` when set (a leading `~` is
+  expanded), else `$XDG_DATA_HOME/skills`. Unlike `XDG_DATA_HOME`, a set but
+  empty or relative `SM_DEFAULT_STORE_DIR` is an error
+  (`SM_DEFAULT_STORE_DIR is set but empty`,
+  `SM_DEFAULT_STORE_DIR="<x>" is not an absolute path`), because the user named
+  it on purpose and silently falling back would sync the wrong store.
+- **Extra stores.** `[store]` in `agents.toml`: any number of `label = "dir"`
+  entries; labels are ignored. Read only, by `sm sync`, `sm status` and
+  `sm map` (which reads `agents.toml` only for this table, and treats a
+  missing file as no extras, and expands only `[store]`, never `[agents]`).
+  `ms` and `install-skill` never read them, so either can write a skill whose
+  name already exists in an extra store; the next `sync` then reports the
+  duplicate rather than silently preferring one copy.
+- **`--store DIR` means only `DIR`.** On `sync`, `status` and `map`, the flag
+  replaces the whole store list for that run: **the default store, every
+  `[store]` entry and `SM_DEFAULT_STORE_DIR` are ignored.** This keeps
+  `--store` usable to try a library in isolation.
+- **Order.** The default store (or `DIR`) first, then the extras sorted by
+  symlink-resolved path. Order affects only `status` output and which path an
+  error names first; it never decides which skill wins.
+- **Validation.** Every store is symlink-resolved. Two stores that are equal or
+  nested are refused (`stores <a> and <b> overlap; each store must be a
+  separate directory`). A store that does not exist or cannot be read fails the
+  run before any agent is touched, exactly as a missing default store does. A
+  name that is a skill in two stores, or a skill in one and an unusable entry
+  in another, is refused (`skill "<name>" is in more than one store: <path> and
+  <path>; keep it in one store only`); the same unusable name in two stores is
+  not, since nothing would be placed for it. Each store is checked for being
+  world-writable, and no agent directory may overlap any store.
+- **State is unchanged.** Records already map each name to an absolute store
+  skill path, so links into different stores coexist, and a skill moved from
+  one store to another is repointed by ordinary reconcile.
 
 ## Configuration — `agents.toml`
 
 The only configuration file. Global, at
 `$XDG_CONFIG_HOME/skills-mapper/agents.toml` (default
 `~/.config/skills-mapper/agents.toml`; a relative `$XDG_CONFIG_HOME` is ignored).
-It is a plain map of agent name to that agent's skills directory:
+It is a map of agent name to that agent's skills directory, plus an optional
+`[store]` table of extra stores (see
+[Stores](#stores-default-extras-and---store)):
 
 ```toml
+[store]
+store1 = "~/team-skills"
+
 [agents]
 claude-code = "~/.claude/skills"
 copilot     = "~/.copilot/skills"
@@ -116,16 +175,17 @@ hax         = "~/.config/hax/skills"
 The file is validated strictly so a mistake fails loudly instead of syncing the
 wrong thing:
 
-- **Only the `[agents]` table.** Any other top-level key or table is an error
-  naming the keys (`unknown key(s) <keys> (agents are declared under [agents])`),
-  so a typo such as `[agent]` is caught. `agents` that is not a table is also
-  an error.
+- **Only the `[agents]` and `[store]` tables.** Any other top-level key or
+  table is an error naming the keys (`unknown key(s) <keys> (agents are
+  declared under [agents], extra stores under [store])`), so a typo such as
+  `[agent]` or `[stores]` is caught. `agents` or `store` that is not a table is
+  also an error. `[store]` values expand exactly like agent directories.
 - **No over-broad directories.** `/`, `$HOME`, and any ancestor of `$HOME` are
   refused. The check runs on the expanded value at load time and again on the
   symlink-resolved directory (against the resolved home, or the `--agent-home`
   root), so a symlink alias of home cannot slip through.
-- **No overlap with the store.** An agent directory that equals, lies inside,
-  or contains the (resolved) store is refused.
+- **No overlap with any store.** An agent directory that equals, lies inside,
+  or contains any (resolved) store is refused.
 - **Aliases collapse.** Agents are processed in name order; a later agent whose
   directory resolves to the same real directory as an earlier one is dropped
   with `sm: warning: agent <b> maps to the same directory as agent <a> (...); syncing
@@ -157,10 +217,10 @@ never gates sync.
 
 | Command | Flags | Does |
 | --- | --- | --- |
-| `sm sync` | `--dry-run`, `--copy`, `--store DIR`, `--agent-home DIR`, `--allow-empty` | Enumerate the store, adopt alias records, link (or copy) into each enabled agent, reconcile. The everyday verb. |
+| `sm sync` | `--dry-run`, `--copy`, `--store DIR`, `--agent-home DIR`, `--allow-empty` | Enumerate the stores (`--store DIR`: only `DIR`), adopt alias records, link (or copy) into each enabled agent, reconcile. The everyday verb. |
 | `sm map <folder> [skill ...]` | `--profile NAME`, `--from PATH`, `--copy`, `--dry-run`, `--store DIR` | Select a named subset of the store and link (or copy) it into one literal folder, reconciled; mark the folder as mapped in state. |
 | `sm unmap <folder>` | (none) | Remove the entries `sm map` placed in one mapped folder (identity-checked) and drop its state record; refuse a folder not marked mapped. |
-| `sm status` | `--store DIR`, `--agent-home DIR` | Read-only report: store skill count and warnings; per agent `owned`, `missing`, `unmanaged`, `dangling`; without `--agent-home`, the unmapped state targets. |
+| `sm status` | `--store DIR`, `--agent-home DIR` | Read-only report: one `store: <n> skills (<dir>)` line per store, each followed by its warnings; per agent `owned`, `missing`, `unmanaged`, `dangling`; without `--agent-home`, the unmapped state targets. |
 | `sm clean` | `--agent NAME`, `--agent-home DIR`, `--orphans` | Remove the entries `sm` recorded and can still identify, for every agent, one agent, a re-rooted layout, or only the unmapped targets. |
 | `sm probe` | `--yes`, `--dry-run` | Detect installed agents and offer to add each unlisted one to `agents.toml`. |
 | `sm init` | none | Write a starter `agents.toml` (registry defaults, commented out); never overwrites. |
@@ -230,7 +290,7 @@ Layout rules (the file is edited line by line, so comments and layout survive):
 
 ### `sm sync`
 
-Load `agents.toml`; enumerate the store; for each enabled agent (creating the
+Load `agents.toml`; enumerate and merge the stores; for each enabled agent (creating the
 agent's skills directory if missing), realize the desired entries and reconcile.
 Summary per agent:
 
@@ -255,7 +315,9 @@ writes nothing (including state) and takes no lock. `-v` lines:
 `<agent>: dropped record for <name> (link already gone)`,
 `<agent>: swept <n> orphaned stage dir(s)`.
 
-`--store DIR` reconciles the real agent directories against `DIR`.
+`--store DIR` reconciles the real agent directories against `DIR` alone
+(`[store]` entries and `SM_DEFAULT_STORE_DIR` are ignored), so skills that are
+only in the other stores are pruned until the next plain `sm sync`.
 `--agent-home DIR` re-roots every agent directory from `$HOME` into `DIR`
 (`~/.claude/skills` becomes `DIR/.claude/skills`), so a process started with
 `HOME=DIR` finds its skills; an agent outside `$HOME` cannot be re-rooted and is
@@ -299,7 +361,8 @@ adopted records count toward it.
 ### `sm map`
 
 `sm map [--profile NAME | --from PATH] [--copy] [--dry-run] [--store DIR]
-<folder> [skill ...]`. It reads no `agents.toml`.
+<folder> [skill ...]`. It reads `agents.toml` only for its `[store]` table (a
+missing file means no extra stores), and not at all under `--store`.
 
 1. **Selection.** Exactly one source: `--profile NAME` reads
    `$XDG_CONFIG_HOME/skills-mapper/profiles/NAME.toml` (`NAME` must be a plain
@@ -309,8 +372,9 @@ adopted records count toward it.
    `skills = ["a", "b"]`; a missing or empty list is an error (exit `1`), and
    duplicate names collapse to their first occurrence with a
    `sm map: warning: profile lists more than once: <names>` (`internal/profile`).
-2. **Store.** The store (default or `--store`, symlink-resolved) is enumerated
-   and checked not world-writable, exactly as for `sync`; enumeration warnings
+2. **Store.** The stores (default plus `[store]` extras, or only `--store DIR`;
+   symlink-resolved) are enumerated, merged and checked not world-writable,
+   exactly as for `sync`; enumeration warnings
    print as `sm map: warning: ...`.
 3. **Resolve.** Store names are unique, so each name is present once,
    non-conforming, or absent (`internal/mapsel`). Any absent or non-conforming
@@ -440,7 +504,9 @@ spec: a directory (a symlinked directory counts) whose name matches
   as **unusable** — not absent. A recorded entry whose store entry is unusable
   is kept (`warning: <agent>: keeping <path>: its store entry is unusable (see
   the store warning)`), so a temporarily broken skill never loses its links.
-- If the store directory does not exist or cannot be read, `sm` exits `1`
+- Every store is enumerated this way and the results merged (see
+  [Stores](#stores-default-extras-and---store)).
+- If any store directory does not exist or cannot be read, `sm` exits `1`
   before touching any agent: `sync` prints `warning: read skills store: ...; no
   changes made` and then `sm: sync failed: read skills store: ...`; `status`
   prints only `sm: status failed: ...`.
@@ -454,11 +520,11 @@ spec: a directory (a symlinked directory counts) whose name matches
   real directory (`os.Stat`) and of the `SKILL.md` it parsed (the open handle's
   `FileInfo`). Copy mode passes them to `internal/link`, which re-checks them
   when it opens the source (see Write safety).
-- **Empty-store guard.** If the store has zero skills while state records
+- **Empty-store guard.** If the stores together have zero skills while state records
   entries (in the ledger of the mode being synced) for an in-scope agent,
   `sync` refuses: `store <dir> has no skills, but sm recorded entries for <agent>
   (<n>); refusing to remove them (pass --allow-empty if the store is meant to be
-  empty)`. An agent is exempt only when **every** recorded name of the in-scope
+  empty)` (with several stores: `stores <a>, <b> have no skills, ...`). An agent is exempt only when **every** recorded name of the in-scope
   ledger is among the unusable entries, which shows the real store with a
   temporary problem; a mistyped `--store` full of unrelated directories (even
   one that happens to hold a directory named like one recorded skill) therefore
@@ -727,7 +793,10 @@ flowchart LR
   E --> F["append to ingest ledger"]
 ```
 
-CLI: `ms [flags] [--] <source> [dest]`; `dest` defaults to the canonical store.
+CLI: `ms [flags] [--] <source> [dest]`; `dest` defaults to the default store
+(`$SM_DEFAULT_STORE_DIR` when set, else `$XDG_DATA_HOME/skills`; see
+[Stores](#stores-default-extras-and---store)). `ms` never reads `[store]`: it
+writes only to the default store or the explicit `dest`.
 Flags: `--format` (default `claude-code`, the only implemented format; others
 are `unsupported source format`), `--force`, `--dry-run`, `-v`/`--verbose`,
 `--follow-symlinks`. Flags may come before or after the paths; `--` ends flag

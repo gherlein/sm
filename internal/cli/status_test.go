@@ -62,7 +62,7 @@ func TestDoStatus_ReportsCounts(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, fixture.storeDir, fixture.statePath, true, &out); err != nil {
+	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 
@@ -100,7 +100,7 @@ func TestDoStatus_ReportsDangling(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, fixture.storeDir, fixture.statePath, true, &out); err != nil {
+	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	for _, want := range []string{"owned=1", "dangling=1", "missing=0"} {
@@ -123,7 +123,7 @@ func TestDoStatus_ListsOrphanedTargets(t *testing.T) {
 	wantLine := "orphaned target: " + droppedDir + " (2 entries)\n"
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, fixture.storeDir, fixture.statePath, true, &out); err != nil {
+	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	report := out.String()
@@ -137,7 +137,7 @@ func TestDoStatus_ListsOrphanedTargets(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := doStatus(fixture.cfg, fixture.storeDir, fixture.statePath, false, &out); err != nil {
+	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, false, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	if strings.Contains(out.String(), "orphaned target") {
@@ -150,7 +150,7 @@ func TestDoStatus_ListsOrphanedTargets(t *testing.T) {
 func TestDoStatus_CountsBrokenLinkAsDangling(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, fixture.storeDir, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(fixture.storeDir); err != nil {
@@ -160,7 +160,7 @@ func TestDoStatus_CountsBrokenLinkAsDangling(t *testing.T) {
 	writeSkill(t, newStore, "alpha")
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, newStore, fixture.statePath, true, &out); err != nil {
+	if err := doStatus(fixture.cfg, []string{newStore}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	for _, want := range []string{"owned=0", "missing=0", "unmanaged=0", "dangling=1"} {
@@ -175,7 +175,7 @@ func TestDoStatus_PrintsStoreWarnings(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	writeSkill(t, fixture.storeDir, "Upper")
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, fixture.storeDir, fixture.statePath, true, &out); err != nil {
+	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	if !strings.Contains(out.String(), "warning: skipping \"Upper\"") {
@@ -203,7 +203,7 @@ func TestDoStatus_LabelsAliasedProvisionedAndOrphanedTargetsDistinctly(t *testin
 	}
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, fixture.storeDir, fixture.statePath, true, &out); err != nil {
+	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	report := out.String()
@@ -238,7 +238,7 @@ func TestDoStatus_UnresolvableStateKeyIsReportedNotFatal(t *testing.T) {
 	wantPrefix := "unclassifiable target: " + staleDir + " ("
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, fixture.storeDir, fixture.statePath, true, &out); err != nil {
+	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus must not fail on one stale key: %v", err)
 	}
 	if !strings.Contains(out.String(), wantPrefix) {
