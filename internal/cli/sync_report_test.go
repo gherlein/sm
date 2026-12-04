@@ -17,7 +17,7 @@ func TestDoSync_ReportsEachChangeWithoutVerbose(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"alpha", "beta"} {
-		want := "fake: linked " + filepath.Join(fixture.agentDir, name) + " -> " + filepath.Join(fixture.storeDir, name) + "\n"
+		want := "fake: linked " + filepath.Join(fixture.storeDir, name) + " -> " + filepath.Join(fixture.agentDir, name) + "\n"
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("log missing %q:\n%s", want, log.String())
 		}
@@ -63,7 +63,7 @@ func TestDoSync_DryRunReportsWhatItWouldDo(t *testing.T) {
 	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{DryRun: true}, &log); err != nil {
 		t.Fatal(err)
 	}
-	want := "fake: would link " + filepath.Join(fixture.agentDir, "gamma") + " -> " + filepath.Join(fixture.storeDir, "gamma") + "\n" +
+	want := "fake: would link " + filepath.Join(fixture.storeDir, "gamma") + " -> " + filepath.Join(fixture.agentDir, "gamma") + "\n" +
 		"fake: would unlink " + filepath.Join(fixture.agentDir, "beta") + "\n"
 	if log.String() != want {
 		t.Errorf("log = %q, want %q", log.String(), want)
@@ -102,5 +102,25 @@ func TestDoSync_CopyModeReportsCopiesNotRefreshes(t *testing.T) {
 	}
 	if want := "fake: would remove copy " + filepath.Join(fixture.agentDir, "alpha") + "\n"; log.String() != want {
 		t.Errorf("dry-run log = %q, want %q", log.String(), want)
+	}
+}
+
+// A skill whose store path moved is reported as relinked, store skill first.
+func TestDoSync_ReportsRelinkSourceFirst(t *testing.T) {
+	fixture := newSyncFixture(t, "alpha")
+	var log bytes.Buffer
+	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+		t.Fatal(err)
+	}
+	movedStore := filepath.Join(filepath.Dir(fixture.storeDir), "moved-store")
+	writeSkill(t, movedStore, "alpha")
+
+	log.Reset()
+	if _, err := doSync(fixture.cfg, []string{movedStore}, fixture.statePath, syncOptions{}, &log); err != nil {
+		t.Fatal(err)
+	}
+	want := "fake: relinked " + filepath.Join(movedStore, "alpha") + " -> " + filepath.Join(fixture.agentDir, "alpha") + "\n"
+	if log.String() != want {
+		t.Errorf("log = %q, want %q", log.String(), want)
 	}
 }

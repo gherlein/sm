@@ -500,10 +500,10 @@ func applyLinkTarget(current *state.State, agent agents.Agent, desired map[strin
 	warnPlan(log, agent, plan, otherLedger, "copy", "symlink", "link")
 	if opts.DryRun {
 		for _, name := range sortedKeys(plan.Create) {
-			fmt.Fprintf(log, "%s: would link %s -> %s\n", agent.Name, filepath.Join(agent.Dir, name), plan.Create[name])
+			fmt.Fprintf(log, "%s: would link %s -> %s\n", agent.Name, plan.Create[name], filepath.Join(agent.Dir, name))
 		}
 		for _, name := range sortedKeys(plan.Repoint) {
-			fmt.Fprintf(log, "%s: would relink %s -> %s\n", agent.Name, filepath.Join(agent.Dir, name), plan.Repoint[name])
+			fmt.Fprintf(log, "%s: would relink %s -> %s\n", agent.Name, plan.Repoint[name], filepath.Join(agent.Dir, name))
 		}
 		for _, name := range plan.Remove {
 			fmt.Fprintf(log, "%s: would unlink %s\n", agent.Name, filepath.Join(agent.Dir, name))
@@ -534,7 +534,7 @@ func applyLinkTarget(current *state.State, agent agents.Agent, desired map[strin
 		}
 		owned[name] = plan.Create[name]
 		counts.created++
-		fmt.Fprintf(log, "%s: linked %s -> %s\n", agent.Name, filepath.Join(agent.Dir, name), plan.Create[name])
+		fmt.Fprintf(log, "%s: linked %s -> %s\n", agent.Name, plan.Create[name], filepath.Join(agent.Dir, name))
 	}
 	// Repoint is remove-then-create: the old link is deleted only while it
 	// still points at the recorded target, and the record is dropped before
@@ -553,7 +553,7 @@ func applyLinkTarget(current *state.State, agent agents.Agent, desired map[strin
 		}
 		owned[name] = plan.Repoint[name]
 		counts.repointed++
-		fmt.Fprintf(log, "%s: relinked %s -> %s\n", agent.Name, filepath.Join(agent.Dir, name), plan.Repoint[name])
+		fmt.Fprintf(log, "%s: relinked %s -> %s\n", agent.Name, plan.Repoint[name], filepath.Join(agent.Dir, name))
 	}
 	for _, name := range plan.Remove {
 		result, err := removeOwnedLink(log, agent, owned, name, recorded[name])

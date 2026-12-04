@@ -352,8 +352,8 @@ when the run is done:
 
 ```
 $ sm map --profile go-review ~/runs/review-42
-/home/me/runs/review-42: linked /home/me/runs/review-42/go-test -> /home/me/.local/share/skills/go-test
-/home/me/runs/review-42: linked /home/me/runs/review-42/lint -> /home/me/.local/share/skills/lint
+/home/me/runs/review-42: linked /home/me/.local/share/skills/go-test -> /home/me/runs/review-42/go-test
+/home/me/runs/review-42: linked /home/me/.local/share/skills/lint -> /home/me/runs/review-42/lint
 map: +2 -0
 $ ls ~/runs/review-42
 go-test  lint
@@ -906,23 +906,24 @@ One term per agent. In symlink mode `+N` links were created, `-M` removed (the
 store skill is gone), and `~R` (shown only when non-zero) links were repointed
 because the store skill moved:
 
-Above the summary, each change gets its own line on stderr: the link it made
-and where that link points, or the link it removed. A sync with nothing to do
+Above the summary, each change gets its own line on stderr, reading source to
+destination: `linked <store skill> -> <link in the agent folder>`, or the link
+it removed. A sync with nothing to do
 prints only the summary.
 
 ```
 $ sm sync
-claude-code: linked /home/me/.claude/skills/emoji -> /home/me/.local/share/skills/emoji
-claude-code: linked /home/me/.claude/skills/lint -> /home/me/.local/share/skills/lint
-copilot: linked /home/me/.copilot/skills/emoji -> /home/me/.local/share/skills/emoji
-copilot: linked /home/me/.copilot/skills/lint -> /home/me/.local/share/skills/lint
+claude-code: linked /home/me/.local/share/skills/emoji -> /home/me/.claude/skills/emoji
+claude-code: linked /home/me/.local/share/skills/lint -> /home/me/.claude/skills/lint
+copilot: linked /home/me/.local/share/skills/emoji -> /home/me/.copilot/skills/emoji
+copilot: linked /home/me/.local/share/skills/lint -> /home/me/.copilot/skills/lint
 sync: claude-code +2 -0   copilot +2 -0
 $ sm sync
 sync: claude-code +0 -0   copilot +0 -0
 $ sm sync --store ~/alt-skills
-claude-code: relinked /home/me/.claude/skills/emoji -> /home/me/alt-skills/emoji
+claude-code: relinked /home/me/alt-skills/emoji -> /home/me/.claude/skills/emoji
 claude-code: unlinked /home/me/.claude/skills/lint
-copilot: relinked /home/me/.copilot/skills/emoji -> /home/me/alt-skills/emoji
+copilot: relinked /home/me/alt-skills/emoji -> /home/me/.copilot/skills/emoji
 copilot: unlinked /home/me/.copilot/skills/lint
 sync: claude-code +0 -1 ~1   copilot +0 -1 ~1
 ```

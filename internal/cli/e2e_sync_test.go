@@ -77,7 +77,7 @@ func TestSyncCreatesLinks(t *testing.T) {
 	}
 	var wantStderr strings.Builder
 	for _, name := range []string{"alpha", "beta", "gamma"} {
-		fmt.Fprintf(&wantStderr, "claude-code: linked %s -> %s\n", filepath.Join(agentDir, name), filepath.Join(fixture.storeDir, name))
+		fmt.Fprintf(&wantStderr, "claude-code: linked %s -> %s\n", filepath.Join(fixture.storeDir, name), filepath.Join(agentDir, name))
 	}
 	if r.stderr != wantStderr.String() {
 		t.Fatalf("stderr = %q, want one linked line per skill %q", r.stderr, wantStderr.String())

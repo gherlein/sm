@@ -228,7 +228,7 @@ never gates sync.
 CLI conventions:
 
 - `sync` and `map` print one line per link or copy created, repointed or
-  removed (`linked <link> -> <target>`, `unlinked <link>`, `copied <source> to
+  removed (`linked <store skill> -> <link>`, `unlinked <link>`, `copied <source> to
   <dest>`, ...; a dry run prints `would ...` for each) on stderr, so the user
   sees what changed without `-v`. `-v` / `--verbose` may appear anywhere and
   adds the remaining actions (copy refreshes, which repeat every run, and swept
