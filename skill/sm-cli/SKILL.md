@@ -1,5 +1,5 @@
 ---
-name: using-skills-mapper
+name: sm-cli
 description: Use when driving the sm and ms CLIs (skills-mapper) to manage AI-agent skills - mirroring one agent-neutral skills store out into each agent's folder (sm sync/status/clean/probe/init), projecting a named subset of the store into one folder such as a sub-agent's run dir (sm map, sm unmap, profiles), ingesting an agent's existing skills into the store (ms), installing or printing the carried skill (sm/ms install-skill and print-skill), editing agents.toml, choosing symlink vs copy mode, using --store/--agent-home, or diagnosing owned/missing/unmanaged/dangling output. Also use when building a tool, in any language, that carries and installs its own skill (implementing install-skill and print-skill so the tool is sm-aware).
 ---
 
@@ -66,7 +66,7 @@ unsupported). Build with `make build` (produces `./bin/sm` and `./bin/ms`);
 | `sm status` | Read-only report per agent: `owned/missing/unmanaged/dangling` | `--store DIR`, `--agent-home DIR` |
 | `sm clean` | Remove every `sm`-created link/copy (identity-checked) | `--agent NAME`, `--agent-home DIR`, `--orphans` |
 | `sm probe` | Detect installed agents, append confirmed ones to `agents.toml` | `--yes`, `--dry-run` |
-| `sm install-skill` | Install the carried `using-skills-mapper` skill into the store | `-f`, `--force` |
+| `sm install-skill` | Install the carried `sm-cli` skill into the store | `-f`, `--force` |
 | `sm print-skill` | Write the carried skill's `SKILL.md` to stdout (nothing installed) | (none) |
 | `sm -h` / `--help` / `help` | Usage | |
 
@@ -141,7 +141,7 @@ Both binaries **embed this very skill inside the executable**. Whoever has a
 binary has the documentation for it, with nothing else to fetch:
 
 - **`<tool> install-skill`** writes the carried skill into the store as
-  `~/.local/share/skills/using-skills-mapper`, then `sm sync` mirrors it into
+  `~/.local/share/skills/sm-cli`, then `sm sync` mirrors it into
   each agent. It needs no config, no network, no agents set up — it works on a
   freshly built binary.
   - Refuses (exit `3`) if a *different* directory of that name already exists;
@@ -161,7 +161,7 @@ sm sync                        # mirror the store into each agent's folder
 
 `sm install-skill` and `ms install-skill` install the same skill; run either
 one. Prefer this over copying files by hand — it always writes the correct
-store entry name (`using-skills-mapper`) regardless of where the binary lives.
+store entry name (`sm-cli`) regardless of where the binary lives.
 
 ## Building a skill-aware tool
 
@@ -174,7 +174,7 @@ guide and finish with the bundled check script:
   `SM_DEFAULT_STORE_DIR`, crash-safe install, refuse vs `--force`,
   `print-skill`, exit statuses).
 - `references/check-install-skill.sh`: run
-  `bash <store>/using-skills-mapper/references/check-install-skill.sh '<tool command>' <skill-name>`;
+  `bash <store>/sm-cli/references/check-install-skill.sh '<tool command>' <skill-name>`;
   the tool is done only when it prints `all checks passed`.
 
 Both files exist only in the installed skill (`sm install-skill`), not in
@@ -239,7 +239,7 @@ isolation). pi supports this directly; `--no-skills` disables discovery and
 
 ```sh
 run=$(mktemp -d)
-sm map "$run" using-skills-mapper
+sm map "$run" sm-cli
 pi --no-skills --skill "$run"
 sm unmap "$run" && rm -rf "$run"
 ```
@@ -408,7 +408,7 @@ existing one you own to `0700`, and so do `sm map` and `sm unmap`.
 | `SM_DEFAULT_STORE_DIR is set but empty` / `... is not an absolute path` | Fix or unset the variable. |
 | Store skill skipped as `illegal skill name` / `name mismatch` | Dir name must match the regex **and** equal the frontmatter `name`. |
 | `no agents enabled in agents.toml` | Nothing is uncommented in `agents.toml`; run `sm probe` or edit it. |
-| `install-skill` exits `3` | A different `using-skills-mapper` already in the store; re-run with `--force` to replace it. |
+| `install-skill` exits `3` | A different `sm-cli` already in the store; re-run with `--force` to replace it. |
 | `sm map: unknown skills: <names>` / `unusable skills: <names>` | A profile name is not in the store, or is there but non-conforming. Nothing was placed; fix the name or the store entry. |
 | `mapped target: <dir> (folder gone; ...)` | The map folder was deleted by hand; its record remains. Run `sm clean --orphans` to drop it. |
 | `sm map: invalid profile name "<x>"` | `--profile` takes a plain name; pass a path with `--from` instead. |
@@ -420,7 +420,7 @@ existing one you own to `0700`, and so do `sm map` and `sm unmap`.
 Besides `install-skill` (which installs the copy embedded in the binary), the
 skill can be ingested from a source directory with `ms`. If you have a `skill/`
 folder containing this skill, `ms ./skill` copies it into the store as
-`~/.local/share/skills/using-skills-mapper` (ms names the store entry from the
+`~/.local/share/skills/sm-cli` (ms names the store entry from the
 frontmatter `name`, not from the source directory, so no renaming is needed),
 then `sm sync` mirrors it to the agents. Preview with `ms --dry-run -v ./skill`.
 Do **not** install it with a plain `cp` of a differently named directory: `sm`

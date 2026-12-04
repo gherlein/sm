@@ -122,10 +122,10 @@ that set is the simplest choice.
 This skill bundles a language-neutral check script. Once the tool builds, run:
 
 ```sh
-bash <store>/using-skills-mapper/references/check-install-skill.sh '<tool command>' <name>
+bash <store>/sm-cli/references/check-install-skill.sh '<tool command>' <name>
 # for example:
-bash ~/.local/share/skills/using-skills-mapper/references/check-install-skill.sh ./bin/mytool mytool
-bash ~/.local/share/skills/using-skills-mapper/references/check-install-skill.sh 'python3 dist/mytool.pyz' mytool
+bash ~/.local/share/skills/sm-cli/references/check-install-skill.sh ./bin/mytool mytool
+bash ~/.local/share/skills/sm-cli/references/check-install-skill.sh 'python3 dist/mytool.pyz' mytool
 ```
 
 Run it with `bash`: `install-skill` installs bundled files without the

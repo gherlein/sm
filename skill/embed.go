@@ -11,11 +11,11 @@ import "embed"
 
 // Name is the carried skill's directory name, which equals the frontmatter
 // name and becomes the store entry's name on install.
-const Name = "using-skills-mapper"
+const Name = "sm-cli"
 
 // FS carries the whole skill directory, every file included (the all: prefix
 // keeps dotfiles an ordinary embed would drop), so install-skill can recreate
 // the tree faithfully.
 //
-//go:embed all:using-skills-mapper
+//go:embed all:sm-cli
 var FS embed.FS

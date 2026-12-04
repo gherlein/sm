@@ -171,7 +171,7 @@ This is also the way to get the other `make` targets and run the tests (see
 
 ### Then install the carried skill
 
-Both binaries carry a skill, `using-skills-mapper`, that teaches agents to
+Both binaries carry a skill, `sm-cli`, that teaches agents to
 drive them. `sm install-skill` writes it into the store, and the next `sm sync`
 mirrors it to your agents. `sm print-skill` prints it without installing
 anything.
@@ -378,7 +378,7 @@ the only place it loads skills from. How well that works depends on the agent.
 
 ```sh
 run=$(mktemp -d)
-sm map "$run" using-skills-mapper
+sm map "$run" sm-cli
 pi --no-skills --skill "$run"
 sm unmap "$run" && rm -rf "$run"
 ```
@@ -390,7 +390,7 @@ start in an empty folder, so there are no *project* skills:
 
 ```sh
 run=$(mktemp -d)
-sm map "$run/claude/skills" using-skills-mapper
+sm map "$run/claude/skills" sm-cli
 mkdir "$run/work" && cd "$run/work"
 CLAUDE_CONFIG_DIR="$run/claude" claude    # type /skills to see what loaded
 cd - && sm unmap "$run/claude/skills" && rm -rf "$run"
@@ -667,7 +667,7 @@ claude-code = "~/.claude/skills"
   `install-skill` ignore them.
 - Because `ms` and `install-skill` do not look at the extra stores, they can
   write a skill into the default store that already exists in an extra store
-  (for example `sm install-skill` when `using-skills-mapper` already lives in a
+  (for example `sm install-skill` when `sm-cli` already lives in a
   team store). The next `sm sync` then refuses with the duplicate-name error
   below until you delete one of the two copies.
 
@@ -864,7 +864,7 @@ status is `2`; with `-h` it goes to stdout and the exit status is `0`.
 | | `--yes` | Add every detected agent without asking. |
 | | `--dry-run` | Report what would be added; write nothing. |
 | `sm init` | | Write a starter `agents.toml`. No flags. |
-| `sm install-skill` | | Install the carried `using-skills-mapper` skill into the store. Needs no config; works on a freshly built binary. |
+| `sm install-skill` | | Install the carried `sm-cli` skill into the store. Needs no config; works on a freshly built binary. |
 | | `-f`, `--force` | Replace an existing skill of that name that differs from the carried one. |
 | `sm print-skill` | | Write the carried skill's `SKILL.md` to stdout verbatim; install nothing. |
 | `ms <source> [dest]` | | Copy the skills under `source` into `dest` (default: the store). |
@@ -881,7 +881,7 @@ an existing skill that differs from the carried one (re-run with `--force`).
 
 `ms` accepts the same two self-skill subcommands as its first argument
 (`ms install-skill`, `ms print-skill`); both binaries carry and install the
-identical `using-skills-mapper` skill, so either one puts it in the store.
+identical `sm-cli` skill, so either one puts it in the store.
 
 Usage errors are caught before anything is read or written, so a mistake never
 widens what a command touches:
@@ -1591,7 +1591,7 @@ internal/
   state/             state file, identity-based reconcile planner, run lock
   store/             store enumeration, default store resolution, multi-store merge
   helpinfo/          the live "on this machine" lines in sm and ms help
-skill/               the carried using-skills-mapper skill (embedded), conformance tests
+skill/               the carried sm-cli skill (embedded), conformance tests
 version/             VERSION, the release version embedded in both binaries
 ```
 
@@ -1606,7 +1606,7 @@ Specifications and design:
 ## Tools that carry their own skill
 
 `sm` and `ms` carry their own skill this way: `sm install-skill` (or `ms
-install-skill`) puts the `using-skills-mapper` skill in the store, ready for
+install-skill`) puts the `sm-cli` skill in the store, ready for
 `sm sync`, and `sm print-skill` writes it to stdout. The same
 [Skill Self-Installation Specification](https://github.com/gherlein/skill-embedding-standard/blob/main/SKILL-INSTALL-SPEC.md) is followed by
 other tools, each embedding its skill in the executable so `<tool> print-skill`
@@ -1620,16 +1620,16 @@ store:
 
 ### Building your own skill-aware tool
 
-The carried `using-skills-mapper` skill includes a language-neutral guide for
+The carried `sm-cli` skill includes a language-neutral guide for
 agents building such a tool, plus a check script that verifies it. After
 `sm install-skill`, they are in the store:
 
-- `using-skills-mapper/references/building-skill-aware-tools.md`: the steps,
+- `sm-cli/references/building-skill-aware-tools.md`: the steps,
   from skill layout and carrying it inside the executable (Go, Rust, C,
   interpreted languages) to store resolution with `SM_DEFAULT_STORE_DIR`,
   crash-safe install, `--force`, `print-skill` and exit statuses.
-- `using-skills-mapper/references/check-install-skill.sh`: run
-  `bash ~/.local/share/skills/using-skills-mapper/references/check-install-skill.sh '<tool command>' <skill-name>`.
+- `sm-cli/references/check-install-skill.sh`: run
+  `bash ~/.local/share/skills/sm-cli/references/check-install-skill.sh '<tool command>' <skill-name>`.
   It works in a throwaway `HOME`, prints one `PASS:`/`FAIL:` line per check,
   and exits `0` only when the tool conforms. `sm` and `ms` both pass it.
 

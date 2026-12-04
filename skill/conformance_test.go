@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	checkScriptPath = "using-skills-mapper/references/check-install-skill.sh"
+	checkScriptPath = "sm-cli/references/check-install-skill.sh"
 	stubSkillName   = "stub-tool"
 	executableMode  = 0o755
 	directoryMode   = 0o755

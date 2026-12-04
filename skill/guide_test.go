@@ -8,11 +8,11 @@ import (
 
 const (
 	descriptionLimit   = 1024
-	guidePath          = "using-skills-mapper/references/building-skill-aware-tools.md"
-	carriedCheckPath   = "using-skills-mapper/references/check-install-skill.sh"
+	guidePath          = "sm-cli/references/building-skill-aware-tools.md"
+	carriedCheckPath   = "sm-cli/references/check-install-skill.sh"
 	installSpecURL     = "https://github.com/gherlein/skill-embedding-standard/blob/main/SKILL-INSTALL-SPEC.md"
 	directorySpecURL   = "https://github.com/gherlein/skill-embedding-standard/blob/main/SKILLS-DIRECTORY-SPEC.md"
-	skillManifestPath  = "using-skills-mapper/SKILL.md"
+	skillManifestPath  = "sm-cli/SKILL.md"
 	frontmatterDivider = "---"
 )
 
