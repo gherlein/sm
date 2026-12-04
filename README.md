@@ -352,6 +352,8 @@ when the run is done:
 
 ```
 $ sm map --profile go-review ~/runs/review-42
+/home/me/runs/review-42: linked /home/me/runs/review-42/go-test -> /home/me/.local/share/skills/go-test
+/home/me/runs/review-42: linked /home/me/runs/review-42/lint -> /home/me/.local/share/skills/lint
 map: +2 -0
 $ ls ~/runs/review-42
 go-test  lint
@@ -817,9 +819,11 @@ the links left in the old folder, then `sm sync`. If you set
 
 ## Command reference
 
-`sm [-v] <command> [flags]`. `-v` / `--verbose` may appear anywhere and prints
-one line per action on stderr. Summaries go to stdout; warnings and errors go
-to stderr. `sm -h`, `sm --help`, `sm help` and `sm <command> -h` print usage.
+`sm [-v] <command> [flags]`. `sync`, `map`, `unmap` and `clean` print one line
+per link or copy they create, repoint or remove, on stderr (`--dry-run`: one
+`would ...` line per change it would make). `-v` / `--verbose` may appear
+anywhere and adds the remaining actions, such as copy refreshes. Summaries go to
+stdout; warnings and errors go to stderr. `sm -h`, `sm --help`, `sm help` and `sm <command> -h` print usage.
 Flags accept one or two dashes.
 
 `sm` and `ms` with no arguments (or `-h`) print a full help screen: what the
@@ -902,17 +906,25 @@ One term per agent. In symlink mode `+N` links were created, `-M` removed (the
 store skill is gone), and `~R` (shown only when non-zero) links were repointed
 because the store skill moved:
 
+Above the summary, each change gets its own line on stderr: the link it made
+and where that link points, or the link it removed. A sync with nothing to do
+prints only the summary.
+
 ```
 $ sm sync
+claude-code: linked /home/me/.claude/skills/emoji -> /home/me/.local/share/skills/emoji
+claude-code: linked /home/me/.claude/skills/lint -> /home/me/.local/share/skills/lint
+copilot: linked /home/me/.copilot/skills/emoji -> /home/me/.local/share/skills/emoji
+copilot: linked /home/me/.copilot/skills/lint -> /home/me/.local/share/skills/lint
 sync: claude-code +2 -0   copilot +2 -0
-$ sm -v sync --store ~/alt-skills
-claude-code: relinked emoji
-claude-code: unlinked code-review
-claude-code: unlinked pdf-tools
-copilot: relinked emoji
-copilot: unlinked code-review
-copilot: unlinked pdf-tools
-sync: claude-code +0 -2 ~1   copilot +0 -2 ~1
+$ sm sync
+sync: claude-code +0 -0   copilot +0 -0
+$ sm sync --store ~/alt-skills
+claude-code: relinked /home/me/.claude/skills/emoji -> /home/me/alt-skills/emoji
+claude-code: unlinked /home/me/.claude/skills/lint
+copilot: relinked /home/me/.copilot/skills/emoji -> /home/me/alt-skills/emoji
+copilot: unlinked /home/me/.copilot/skills/lint
+sync: claude-code +0 -1 ~1   copilot +0 -1 ~1
 ```
 
 Copy mode always shows `+N ~R -M`, where `~R` counts copies refreshed from the
@@ -920,6 +932,8 @@ store:
 
 ```
 $ sm sync --copy --agent-home ~/agent-homes/worker
+claude-code: copied /home/me/.local/share/skills/code-review to /home/me/agent-homes/worker/.claude/skills/code-review
+...
 sync: claude-code +3 ~0 -0   copilot +3 ~0 -0
 $ sm -v sync --copy --agent-home ~/agent-homes/worker
 claude-code: refreshed code-review
@@ -927,12 +941,14 @@ claude-code: refreshed code-review
 sync: claude-code +0 ~3 -0   copilot +0 ~3 -0
 ```
 
-`--dry-run` prints the same line with the counts a real run would produce,
-except that it does not check whether the agent directory is safe to write
+`--dry-run` prints `would link`, `would relink`, `would unlink`, `would copy`
+and `would remove copy` lines for the changes a real run would make, and the
+same summary with the counts a real run would produce, except that it does not check whether the agent directory is safe to write
 (see [Limitations](#limitations)): with a world-writable agent directory it
 reports counts and exits `0` where a real run refuses.
-Other `-v` lines: `<agent>: linked <name>`, `copied <name>`,
-`removed copy <name>`, `dropped record for <name> (link already gone)`,
+Other change lines: `<agent>: removed copy <path>` and
+`dropped record for <path> (link already gone)`. A copy-mode refresh repeats on
+every run, so `<agent>: refreshed <name>` is printed only with `-v`, as is
 `swept <n> orphaned stage dir(s)`. An agent directory that does not exist yet
 is created.
 

@@ -15,3 +15,6 @@ vendor/
 
 # GoReleaser output
 /dist/
+
+# Downloaded release packages
+*.deb

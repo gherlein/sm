@@ -867,15 +867,15 @@ func TestDoSync_VerboseAbsentLinkReportsDroppedRecordNotUnlinked(t *testing.T) {
 	if strings.Contains(log.String(), "unlinked beta") {
 		t.Errorf("an already-absent link must not be reported as unlinked:\n%s", log.String())
 	}
-	if want := "fake: dropped record for beta (link already gone)"; !strings.Contains(log.String(), want) {
+	if want := "fake: dropped record for " + filepath.Join(fixture.agentDir, "beta") + " (link already gone)"; !strings.Contains(log.String(), want) {
 		t.Errorf("log missing %q:\n%s", want, log.String())
 	}
 }
 
 func TestLogUnlinkedBeforeError_LogsRemovedWithoutVerbose(t *testing.T) {
 	var log bytes.Buffer
-	logUnlinkedBeforeError(&log, "fake", "beta", link.Removed)
-	if want := "fake: unlinked beta\n"; log.String() != want {
+	logUnlinkedBeforeError(&log, agents.Agent{Name: "fake", Dir: "/agent"}, "beta", link.Removed)
+	if want := "fake: unlinked /agent/beta\n"; log.String() != want {
 		t.Errorf("log = %q, want %q", log.String(), want)
 	}
 }
@@ -883,21 +883,21 @@ func TestLogUnlinkedBeforeError_LogsRemovedWithoutVerbose(t *testing.T) {
 func TestLogUnlinkedBeforeError_SilentForOtherResults(t *testing.T) {
 	for _, result := range []link.RemoveResult{0, link.Absent, link.NotOurs} {
 		var log bytes.Buffer
-		logUnlinkedBeforeError(&log, "fake", "beta", result)
+		logUnlinkedBeforeError(&log, agents.Agent{Name: "fake", Dir: "/agent"}, "beta", result)
 		if log.Len() != 0 {
 			t.Errorf("result %v logged %q, want nothing", result, log.String())
 		}
 	}
 }
 
-func TestTallyRemoval_RemovedCountsAndLogsWhenVerbose(t *testing.T) {
+func TestTallyRemoval_RemovedCountsAndLogs(t *testing.T) {
 	var counts syncCounts
 	var log bytes.Buffer
-	tallyRemoval(&counts, &log, "fake", "beta", link.Removed, true)
+	tallyRemoval(&counts, &log, agents.Agent{Name: "fake", Dir: "/agent"}, "beta", link.Removed)
 	if counts.removed != 1 {
 		t.Errorf("removed = %d, want 1", counts.removed)
 	}
-	if !strings.Contains(log.String(), "fake: unlinked beta") {
+	if !strings.Contains(log.String(), "fake: unlinked /agent/beta") {
 		t.Errorf("log = %q, want an unlinked line", log.String())
 	}
 }
@@ -905,7 +905,7 @@ func TestTallyRemoval_RemovedCountsAndLogsWhenVerbose(t *testing.T) {
 func TestTallyRemoval_NotOursIsNotCounted(t *testing.T) {
 	var counts syncCounts
 	var log bytes.Buffer
-	tallyRemoval(&counts, &log, "fake", "beta", link.NotOurs, true)
+	tallyRemoval(&counts, &log, agents.Agent{Name: "fake", Dir: "/agent"}, "beta", link.NotOurs)
 	if counts.removed != 0 || log.Len() != 0 {
 		t.Errorf("removed = %d, log = %q, want nothing", counts.removed, log.String())
 	}

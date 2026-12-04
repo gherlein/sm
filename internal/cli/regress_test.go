@@ -1018,7 +1018,7 @@ func TestRegressBOMFrontmatterAccepted(t *testing.T) {
 	if got := regressReadlink(t, filepath.Join(env.agentDir("one"), "alpha")); got != filepath.Join(env.store, "alpha") {
 		t.Fatalf("link = %q", got)
 	}
-	regressNotContains(t, "stderr", stderr, "alpha")
+	regressNotContains(t, "stderr", stderr, "warning")
 }
 
 // Contract 6: summaries are idempotent; link mode prints ~ only when repointed,

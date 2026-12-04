@@ -499,6 +499,15 @@ func applyLinkTarget(current *state.State, agent agents.Agent, desired map[strin
 	}
 	warnPlan(log, agent, plan, otherLedger, "copy", "symlink", "link")
 	if opts.DryRun {
+		for _, name := range sortedKeys(plan.Create) {
+			fmt.Fprintf(log, "%s: would link %s -> %s\n", agent.Name, filepath.Join(agent.Dir, name), plan.Create[name])
+		}
+		for _, name := range sortedKeys(plan.Repoint) {
+			fmt.Fprintf(log, "%s: would relink %s -> %s\n", agent.Name, filepath.Join(agent.Dir, name), plan.Repoint[name])
+		}
+		for _, name := range plan.Remove {
+			fmt.Fprintf(log, "%s: would unlink %s\n", agent.Name, filepath.Join(agent.Dir, name))
+		}
 		return syncCounts{created: len(plan.Create), repointed: len(plan.Repoint), removed: len(plan.Remove)}, nil
 	}
 
@@ -525,9 +534,7 @@ func applyLinkTarget(current *state.State, agent agents.Agent, desired map[strin
 		}
 		owned[name] = plan.Create[name]
 		counts.created++
-		if opts.Verbose {
-			fmt.Fprintf(log, "%s: linked %s\n", agent.Name, name)
-		}
+		fmt.Fprintf(log, "%s: linked %s -> %s\n", agent.Name, filepath.Join(agent.Dir, name), plan.Create[name])
 	}
 	// Repoint is remove-then-create: the old link is deleted only while it
 	// still points at the recorded target, and the record is dropped before
@@ -546,9 +553,7 @@ func applyLinkTarget(current *state.State, agent agents.Agent, desired map[strin
 		}
 		owned[name] = plan.Repoint[name]
 		counts.repointed++
-		if opts.Verbose {
-			fmt.Fprintf(log, "%s: relinked %s\n", agent.Name, name)
-		}
+		fmt.Fprintf(log, "%s: relinked %s -> %s\n", agent.Name, filepath.Join(agent.Dir, name), plan.Repoint[name])
 	}
 	for _, name := range plan.Remove {
 		result, err := removeOwnedLink(log, agent, owned, name, recorded[name])
@@ -557,20 +562,20 @@ func applyLinkTarget(current *state.State, agent agents.Agent, desired map[strin
 			// what stays observable is the log line, and the record for a
 			// Removed link is dropped by removeOwnedLink and persisted by the
 			// failure path.
-			logUnlinkedBeforeError(log, agent.Name, name, result)
+			logUnlinkedBeforeError(log, agent, name, result)
 			return fail(err)
 		}
-		tallyRemoval(&counts, log, agent.Name, name, result, opts.Verbose)
+		tallyRemoval(&counts, log, agent, name, result)
 	}
 	return counts, nil
 }
 
 // logUnlinkedBeforeError reports a real removal that arrived together with an
-// error (the link is gone, an empty aside directory is not). It is logged even
-// without --verbose because the failure is about to hide the summary.
-func logUnlinkedBeforeError(log io.Writer, agentName, name string, result link.RemoveResult) {
+// error (the link is gone, an empty aside directory is not), because the
+// failure is about to hide the summary.
+func logUnlinkedBeforeError(log io.Writer, agent agents.Agent, name string, result link.RemoveResult) {
 	if result == link.Removed {
-		fmt.Fprintf(log, "%s: unlinked %s\n", agentName, name)
+		fmt.Fprintf(log, "%s: unlinked %s\n", agent.Name, filepath.Join(agent.Dir, name))
 	}
 }
 
@@ -579,18 +584,14 @@ func logUnlinkedBeforeError(log io.Writer, agentName, name string, result link.R
 // equal to the dry run's, but it is reported as a dropped record rather than
 // as an unlink that did not happen. NotOurs is neither counted nor reported
 // here because removeOwnedLink already warned.
-func tallyRemoval(counts *syncCounts, log io.Writer, agentName, name string, result link.RemoveResult, verbose bool) {
+func tallyRemoval(counts *syncCounts, log io.Writer, agent agents.Agent, name string, result link.RemoveResult) {
 	switch result {
 	case link.Removed:
 		counts.removed++
-		if verbose {
-			fmt.Fprintf(log, "%s: unlinked %s\n", agentName, name)
-		}
+		fmt.Fprintf(log, "%s: unlinked %s\n", agent.Name, filepath.Join(agent.Dir, name))
 	case link.Absent:
 		counts.removed++
-		if verbose {
-			fmt.Fprintf(log, "%s: dropped record for %s (link already gone)\n", agentName, name)
-		}
+		fmt.Fprintf(log, "%s: dropped record for %s (link already gone)\n", agent.Name, filepath.Join(agent.Dir, name))
 	}
 }
 
@@ -624,6 +625,12 @@ func applyCopyTarget(current *state.State, agent agents.Agent, desired map[strin
 	sort.Strings(refreshCandidates)
 
 	if opts.DryRun {
+		for _, name := range sortedKeys(plan.Create) {
+			fmt.Fprintf(log, "%s: would copy %s to %s\n", agent.Name, plan.Create[name], filepath.Join(agent.Dir, name))
+		}
+		for _, name := range plan.Remove {
+			fmt.Fprintf(log, "%s: would remove copy %s\n", agent.Name, filepath.Join(agent.Dir, name))
+		}
 		return syncCounts{created: len(plan.Create), refreshed: len(refreshCandidates), removed: len(plan.Remove)}, nil, nil
 	}
 	var skillErrors []error
@@ -669,9 +676,7 @@ func applyCopyTarget(current *state.State, agent agents.Agent, desired map[strin
 		warnCopyReport(log, agent, report)
 		owned[name] = plan.Create[name]
 		counts.created++
-		if opts.Verbose {
-			fmt.Fprintf(log, "%s: copied %s\n", agent.Name, name)
-		}
+		fmt.Fprintf(log, "%s: copied %s to %s\n", agent.Name, plan.Create[name], filepath.Join(agent.Dir, name))
 	}
 
 	for _, name := range refreshCandidates {
@@ -712,14 +717,10 @@ func applyCopyTarget(current *state.State, agent agents.Agent, desired map[strin
 		switch result {
 		case link.Removed:
 			counts.removed++
-			if opts.Verbose {
-				fmt.Fprintf(log, "%s: removed copy %s\n", agent.Name, name)
-			}
+			fmt.Fprintf(log, "%s: removed copy %s\n", agent.Name, filepath.Join(agent.Dir, name))
 		case link.Absent:
 			counts.removed++
-			if opts.Verbose {
-				fmt.Fprintf(log, "%s: dropped record for %s (copy already gone)\n", agent.Name, name)
-			}
+			fmt.Fprintf(log, "%s: dropped record for %s (copy already gone)\n", agent.Name, filepath.Join(agent.Dir, name))
 		}
 	}
 	return counts, skillErrors, nil

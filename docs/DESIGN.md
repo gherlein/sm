@@ -227,8 +227,13 @@ never gates sync.
 
 CLI conventions:
 
-- `-v` / `--verbose` may appear anywhere and prints one line per action on
-  stderr; summaries go to stdout, warnings and errors to stderr.
+- `sync` and `map` print one line per link or copy created, repointed or
+  removed (`linked <link> -> <target>`, `unlinked <link>`, `copied <source> to
+  <dest>`, ...; a dry run prints `would ...` for each) on stderr, so the user
+  sees what changed without `-v`. `-v` / `--verbose` may appear anywhere and
+  adds the remaining actions (copy refreshes, which repeat every run, and swept
+  stage dirs). Summaries go to stdout, warnings and errors to stderr; stdout
+  stays the summary alone so scripts can parse it.
 - **Usage errors are exit `2` and happen before anything is read or written.**
   A flag explicitly given an empty value (`--store ""`, `--agent ""`,
   `--agent-home ""`; detected with `flag.Visit`, so an unset shell variable

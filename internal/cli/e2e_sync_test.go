@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,7 +75,13 @@ func TestSyncCreatesLinks(t *testing.T) {
 	if r.stdout != "sync: claude-code +3 -0\n" {
 		t.Fatalf("summary mismatch\n%s", r)
 	}
-	assertStderrEmpty(t, r)
+	var wantStderr strings.Builder
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		fmt.Fprintf(&wantStderr, "claude-code: linked %s -> %s\n", filepath.Join(agentDir, name), filepath.Join(fixture.storeDir, name))
+	}
+	if r.stderr != wantStderr.String() {
+		t.Fatalf("stderr = %q, want one linked line per skill %q", r.stderr, wantStderr.String())
+	}
 	assertAgentLinks(t, agentDir, fixture.storeDir, "alpha", "beta", "gamma")
 	assertStateLinks(t, fixture, agentDir, expectedLinks(fixture.storeDir, "alpha", "beta", "gamma"))
 

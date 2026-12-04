@@ -57,7 +57,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w)
 	printMachine(w)
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "-v or --verbose, anywhere on the line, prints one line per action. --version prints the version.")
+	fmt.Fprintln(w, "sync and map print each link they make or remove; -v or --verbose, anywhere on the")
+	fmt.Fprintln(w, "line, adds every other action. --version prints the version.")
 	fmt.Fprintln(w, "exit status: 0 ok, 1 error, 2 usage, 3 install-skill refused")
 	fmt.Fprintln(w, "more: 'sm print-skill' prints the full guide; README at https://github.com/gherlein/sm")
 }
