@@ -107,17 +107,18 @@ deb: snapshot
 	ls -l dist/*.deb
 
 # Only from a clean checkout whose HEAD carries the vX.Y.Z tag matching
-# version/VERSION, which is what sm --version reports. GITHUB_TOKEN publishes
-# the release; HOMEBREW_TAP_TOKEN pushes the formula to gherlein/homebrew-tap
-# (without it the release is created and the tap push fails with 401 Bad
-# credentials).
+# version/VERSION, which is what --version reports. The token publishes the
+# release and pushes the formula to gherlein/homebrew-tap. It comes from
+# GITHUB_TOKEN if set, else from gh auth token, so a logged-in gh is all a
+# release needs; HOMEBREW_TAP_TOKEN overrides it for the tap push only.
 release: prereqs
-	@test -n "$$GITHUB_TOKEN" || { echo 'GITHUB_TOKEN is not set: export GITHUB_TOKEN=$$(gh auth token)'; exit 1; }
-	@test -n "$$HOMEBREW_TAP_TOKEN" || { echo 'HOMEBREW_TAP_TOKEN is not set: export HOMEBREW_TAP_TOKEN=$$GITHUB_TOKEN'; exit 1; }
 	@git tag --points-at HEAD | grep -qx "v$(SM_VERSION)" || { \
 		echo "HEAD must be tagged v$(SM_VERSION) (version/VERSION)"; exit 1; \
 	}
-	goreleaser release --clean
+	@token="$${GITHUB_TOKEN:-$$(gh auth token)}"; \
+	test -n "$$token" || { echo 'no GitHub token: run gh auth login, or set GITHUB_TOKEN'; exit 1; }; \
+	echo goreleaser release --clean; \
+	GITHUB_TOKEN="$$token" HOMEBREW_TAP_TOKEN="$${HOMEBREW_TAP_TOKEN:-$$token}" goreleaser release --clean
 
 help:
 	@echo "skills-mapper (sm, ms) make targets:"
