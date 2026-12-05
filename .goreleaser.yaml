@@ -51,6 +51,7 @@ nfpms:
     package_name: skills-mapper
     maintainer: "Greg Herlein <gherlein@herlein.com>"
     homepage: "https://github.com/gherlein/sm"
+    license: MIT
     description: |-
       Map one store of AI agent skills into every coding agent's skills folder
       sm mirrors one agent-neutral skills store into each coding agent's skills
@@ -88,7 +89,7 @@ brews:
     directory: Formula
     homepage: https://github.com/gherlein/sm
     description: Map one store of AI agent skills into every coding agent's skills folder
-    license: ""
+    license: "MIT"
     test: |
       system bin/"sm", "--version"
       system bin/"ms", "--version"

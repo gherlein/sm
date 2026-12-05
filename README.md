@@ -1636,3 +1636,7 @@ agents building such a tool, plus a check script that verifies it. After
 ## Credits
 
 The Go gopher in the logo was designed by Renee French and is licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
