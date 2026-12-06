@@ -1,6 +1,6 @@
 ---
 name: sm-cli
-description: Use when driving the sm and ms CLIs (skills-mapper) to manage AI-agent skills - placing skills from source folders into each agent's folder (sm sync/status/clean/probe/init), writing JSON configs and profile configs chosen with --config (sources, dests, skills, copy mode) such as a sub-agent's run dir or a container home, upgrading from agents.toml (sm migrate), ingesting an agent's existing skills into the store (ms), installing or printing the carried skill (sm/ms install-skill --dir and print-skill), or diagnosing owned/missing/unmanaged/dangling output. Also use when building a tool, in any language, that carries and installs its own skill (implementing install-skill and print-skill so the tool is sm-aware).
+description: Use when driving the sm and ms CLIs (skills-mapper) to manage AI-agent skills - placing skills from source folders into each agent's folder (sm sync/status/clean/probe/init), writing JSON configs and profile configs chosen with --config (sources, dests, skills, copy mode) such as a sub-agent's run dir or a container home, sample configs and profile recipes, keeping configs in dotfiles or GNU Stow, upgrading from agents.toml (sm migrate) or finding stale duplicate sm/ms installs on PATH, ingesting an agent's existing skills into the store (ms), installing or printing the carried skill (sm/ms install-skill --dir and print-skill), or diagnosing owned/missing/unmanaged/dangling output. Also use when building a tool, in any language, that carries and installs its own skill (implementing install-skill and print-skill so the tool is sm-aware).
 ---
 
 # Using skills-mapper (`sm` and `ms`)
@@ -145,6 +145,58 @@ Well-known agents `sm probe` knows about (it writes them as `~/...` dests):
 
 Any other agent works too: add a dest by hand.
 
+### Sample configs
+
+Ready-made configs ship in the repo's `examples/configs/` and, from the `.deb`,
+in `/usr/share/doc/skills-mapper/examples/configs/` (each explained in the
+README there). Copy one into `~/.config/skills-mapper/` and edit it:
+
+| Sample | Use as | Shape |
+| --- | --- | --- |
+| `everyday.json` | `config.json` | No `sources`, no `skills`; dests for Claude Code, Copilot, pi |
+| `multiple-sources.json` | `config.json` | Store + personal + team folders in `sources` |
+| `go-review.json` | profile | Four review skills into one sub-agent run folder |
+| `project-go.json` | profile | Go skills into `<repo>/.claude/skills` |
+| `container-worker.json` | profile | `"copy": true` dests under a container home |
+
+### Profile recipes
+
+- **A folder an agent loads on demand.** Put each profile's skills in its own
+  folder, e.g. `{"dests": [{"name": "go-dev", "dir": "~/agent-profiles/go-dev"}],
+  "skills": [...]}`, then point the agent at it: `pi --no-skills --skill
+  ~/agent-profiles/go-dev`. Several profiles (go-dev, rust-dev, security-review)
+  live side by side, each with its own ledger.
+- **Project-level skills.** Set the dest to `<repo>/.claude/skills` and add that
+  path to the repo's `.gitignore`: the entries are symlinks into the user's
+  home and must not be committed.
+- **Choosing the skills.** Read each candidate's `description` in the sources
+  first (`awk '/^description:/' <source>/*/SKILL.md`), then list only skills
+  that exist: an unknown name fails the whole sync. Keep domain-specific skills
+  (one device, one CLI tool, one database) out of general profiles.
+- **Changing a profile.** Edit `skills`, then `sm sync --config <name>`: skills
+  that left the list are removed from the dest, new ones added.
+
+### Keeping configs in dotfiles
+
+Configs are hand-edited and safe to version (a dotfiles repo, GNU Stow); the
+**state directory is not** (`~/.local/state/skills-mapper/` is machine-specific
+and `sm` deletes links based on it).
+
+A ledger is named after the config's **symlink-resolved** path, so turning an
+existing `config.json` into a symlink into a dotfiles repo starts a new, empty
+ledger, and every existing link would show `unmanaged`. Move it in this order:
+
+```sh
+sm clean                                   # remove the links via the old ledger
+mv ~/.config/skills-mapper/config.json ~/dotfiles/skills-mapper/.config/skills-mapper/
+cd ~/dotfiles && stow skills-mapper        # or ln -s; the config is now a symlink
+sm sync                                    # recreate the links under the new ledger
+```
+
+Then delete the old, now-empty ledger in `~/.local/state/skills-mapper/` (its
+`config` field names the old path). New profiles created directly in the
+dotfiles package need no clean: stow them (`stow -R <package>`) and sync.
+
 ## Quick reference — `ms`
 
 ```
@@ -203,7 +255,15 @@ sm sync                        # mirror the sources into each agent's folder
 ```
 
 `sm install-skill` and `ms install-skill` install the same skill; run either
-one. Prefer this over copying files by hand: it always writes the correct store
+one.
+
+**Skills installed by other tools.** Any sm-aware tool's `install-skill` writes
+its skill into the default store (or `--dir DIR`). The default config, having
+no `skills` list, picks it up on the next `sm sync`; a profile places it only
+once its name is added to `skills`. These directories are generated by the
+tool and rewritten by its next `install-skill --force`, so in a git-backed
+store either leave them untracked or add them to the store's `.gitignore`
+rather than committing copies that drift. Prefer this over copying files by hand: it always writes the correct store
 entry name (`sm-cli`) regardless of where the binary lives.
 
 ## Building a skill-aware tool
@@ -318,6 +378,33 @@ sm clean --config worker    # remove them again
 > Claude Code then sees twice). `ms` prints a `note:` line when it wrote plugin
 > skills; review third-party skills before enabling them.
 
+## Installing, upgrading and checking the binaries
+
+```sh
+# Debian/Ubuntu: install or upgrade to a release
+arch=$(dpkg --print-architecture)
+ver=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/gherlein/sm/releases/latest | sed 's|.*/v||')
+curl -fLO https://github.com/gherlein/sm/releases/download/v${ver}/skills-mapper_${ver}_linux_${arch}.deb
+sudo apt install ./skills-mapper_${ver}_linux_${arch}.deb
+# Homebrew
+brew update && brew upgrade skills-mapper
+```
+
+**Check for stale copies after any install or upgrade.** Different install
+methods put binaries in different directories, and an older copy earlier on
+`PATH` silently wins:
+
+```sh
+type -a sm ms          # every copy, in PATH order; the first one runs
+sm --version; ms --version
+```
+
+Both must report the same, current version. An `ms` that rejects `--version`
+predates 0.3. Remove the losers: `brew uninstall skills-mapper` for an old
+formula, or delete a stray file left by a source build's `make install` (it
+installs into Homebrew's `bin` when brew is present, so it can sit there
+without being a formula). After removing one, run `hash -r` in the shell.
+
 ## Upgrading from 0.3
 
 `sm migrate` (preview with `--dry-run`) converts in one step and keeps
@@ -338,6 +425,16 @@ ownership of every existing link and copy, so the next `sm sync` is `+0 -0`:
   yet (add one).
 - Refuses if `config.json` exists; writes `config.json` last; leaves every old
   file in place. Delete the old files once `sm status` looks right.
+
+Before migrating, fix stale binaries (see above): an old `ms` still uses the
+0.3 lock and ledger. After migrating, `sm status` must show the same `owned`
+count as before for each agent; the next `sm sync` may add skills that were in
+the store but never linked. Then archive and remove
+`~/.config/skills-mapper/agents.toml`, `profiles/`, and
+`~/.local/share/skills-mapper/` (`ms` copies its ingest log to
+`~/.local/state/skills-mapper/` on its next write; copy it by hand to keep it
+sooner). Delete `~/.local/share/skills/` too once nothing listed in `sources`
+needs it: a config with a `sources` list never reads it.
 
 ## `sm status` output
 
@@ -434,7 +531,9 @@ ignored).
 | Source skill skipped as `illegal skill name` / `name mismatch` | Dir name must match the regex **and** equal the frontmatter `name`. |
 | `no dests in <config>` | The config has no dests; run `sm probe` or edit it. |
 | `install-skill` exits `3` | A different `sm-cli` already in the store; re-run with `--force` to replace it. |
-| Entries `unmanaged` after moving a config file | Its ledger stayed with the old path. Move it back, `sm clean --config <old path>`, then move it. |
+| Entries `unmanaged` after moving a config file, or after turning it into a dotfiles symlink | Its ledger stayed with the old path. Restore the old file, `sm clean --config <old path>`, move it, `sm sync`. See [Keeping configs in dotfiles](#keeping-configs-in-dotfiles). |
+| `ms` prints usage for `--version`, or behaves like an old release | A stale `ms` is earlier on `PATH`. `type -a sm ms`; remove the old copy. |
+| A tool's skill is missing from a profile but present in the default config | Profiles place only their `skills` list; add the name and `sm sync --config <name>`. |
 | `another sm or ms process is running (lock ...)` | Another `sync`/`clean`/`migrate`/`ms` is running. Wait, retry. |
 | Something looks off | Start with `sm status`, then `sm sync --dry-run`. |
 
