@@ -41,15 +41,14 @@ type Skill struct {
 }
 
 // DefaultStoreEnv names the environment variable that relocates the default
-// store, the one store ms and install-skill write to and sm always reads.
+// store: the one store ms and install-skill write to when not told otherwise.
 const DefaultStoreEnv = "SM_DEFAULT_STORE_DIR"
 
-// DefaultPath returns $SM_DEFAULT_STORE_DIR when it is set, otherwise
-// $XDG_DATA_HOME/skills with the data home resolved by pathutil.DataHome (an
-// empty or relative XDG_DATA_HOME is ignored). Unlike XDG_DATA_HOME, a set but
-// empty or relative SM_DEFAULT_STORE_DIR is an error: the user named this
-// variable on purpose, and quietly falling back would sync the wrong store. A
-// leading "~" is expanded so the value can be written as in agents.toml.
+// DefaultPath returns $SM_DEFAULT_STORE_DIR when it is set, otherwise ~/skills.
+// A set but empty or relative SM_DEFAULT_STORE_DIR is an error: the user named
+// this variable on purpose, and quietly falling back would write to or read
+// the wrong store. A leading "~" is expanded so the value can be written as in
+// a config file.
 func DefaultPath() (string, error) {
 	if value, isSet := os.LookupEnv(DefaultStoreEnv); isSet {
 		if value == "" {
@@ -64,11 +63,37 @@ func DefaultPath() (string, error) {
 		}
 		return filepath.Clean(expanded), nil
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	return filepath.Join(home, storeDirectoryName), nil
+}
+
+// LegacyPath returns $XDG_DATA_HOME/skills, the default store of releases
+// before 0.4. Tools built against that contract still install there, so sm
+// reads it by default alongside DefaultPath.
+func LegacyPath() (string, error) {
 	dataHome, err := pathutil.DataHome()
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(dataHome, storeDirectoryName), nil
+}
+
+// DefaultSources returns the folders a config without "sources" reads, in
+// order: the default store, then the legacy store. Either may be missing; the
+// caller skips the ones that do not exist.
+func DefaultSources() ([]string, error) {
+	defaultStore, err := DefaultPath()
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := LegacyPath()
+	if err != nil {
+		return nil, err
+	}
+	return []string{defaultStore, legacy}, nil
 }
 
 // Listing is the result of enumerating a store.

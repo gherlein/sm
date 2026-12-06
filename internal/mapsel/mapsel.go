@@ -1,5 +1,6 @@
-// Package mapsel selects store skills by name for projection into a target
-// folder, failing loud when a named skill is unknown or non-conforming.
+// Package mapsel selects the skills a config's "skills" list names from a
+// source listing, failing loud when a named skill is unknown or
+// non-conforming.
 package mapsel
 
 import (
@@ -11,8 +12,8 @@ import (
 
 // SelectError reports the named skills that could not be selected: Unknown are
 // names absent from the store, Unusable are names whose store entry exists but
-// is non-conforming. Both lists are sorted. A profile that names any of these
-// places nothing.
+// is non-conforming. Both lists are sorted. A config whose skills list names
+// any of these places nothing.
 type SelectError struct {
 	Unknown  []string
 	Unusable []string

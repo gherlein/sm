@@ -11,26 +11,44 @@ import (
 	"github.com/gherlein/sm/internal/state"
 )
 
-// TestMain points XDG_DATA_HOME at a throwaway directory so no test can touch
-// the real ingest ledger; tests that care set their own value.
+// TestMain points HOME and every XDG base directory at a throwaway directory
+// so no test can touch the real store (~/skills), the real ingest ledger or
+// sm's lock; tests that care set their own values.
 func TestMain(m *testing.M) {
-	dataHome, err := os.MkdirTemp("", "ms-test-xdg-")
+	root, err := os.MkdirTemp("", "ms-test-home-")
 	if err != nil {
 		panic(err)
 	}
-	if err := os.Setenv("XDG_DATA_HOME", dataHome); err != nil {
-		panic(err)
+	for name, sub := range map[string]string{
+		"HOME":            "home",
+		"XDG_DATA_HOME":   "data",
+		"XDG_STATE_HOME":  "state",
+		"XDG_CONFIG_HOME": "config",
+	} {
+		if err := os.Setenv(name, filepath.Join(root, sub)); err != nil {
+			panic(err)
+		}
 	}
 	// A developer's SM_DEFAULT_STORE_DIR would otherwise redirect every
-	// default-destination ingest away from XDG_DATA_HOME.
+	// default-destination ingest away from the throwaway home.
 	if err := os.Unsetenv("SM_DEFAULT_STORE_DIR"); err != nil {
 		panic(err)
 	}
 	code := m.Run()
-	if err := os.RemoveAll(dataHome); err != nil {
+	if err := os.RemoveAll(root); err != nil {
 		panic(err)
 	}
 	os.Exit(code)
+}
+
+// isolateHome makes dir the home, data and state directory for one test, so
+// the default store is dir/skills and the ingest ledger is
+// dir/skills-mapper/ingest-log.json.
+func isolateHome(t *testing.T, dir string) {
+	t.Helper()
+	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
+		t.Setenv(name, dir)
+	}
 }
 
 func writeSourceSkill(t *testing.T, source, name, body string) {
@@ -93,7 +111,7 @@ func TestRun_IngestsToExplicitDest(t *testing.T) {
 
 func TestRun_DefaultsToStore(t *testing.T) {
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	source := sourceFixture(t)
 
 	code, _, stderr := run(source)
@@ -239,7 +257,7 @@ func TestRun_FlagBetweenPositionalsForce(t *testing.T) {
 func TestRun_DoubleDashEndsFlagParsing(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	isolateHome(t, t.TempDir())
 	source := sourceFixture(t)
 
 	code, _, stderr := run("--", source, "-weird")
@@ -253,7 +271,7 @@ func TestRun_DoubleDashDoesNotForce(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	oldAlpha := filepath.Join(dataHome, "skills", "alpha")
 	if err := os.MkdirAll(oldAlpha, 0o755); err != nil {
 		t.Fatal(err)
@@ -402,7 +420,7 @@ func TestRun_SymlinkedSourceRootIngests(t *testing.T) {
 
 func TestRun_WritesIngestLedger(t *testing.T) {
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	source := sourceFixture(t)
 	destination := filepath.Join(t.TempDir(), "store")
 	ledgerPath := filepath.Join(dataHome, "skills-mapper", "ingest-log.json")
@@ -511,7 +529,7 @@ func TestRun_VerboseLinePerSkill(t *testing.T) {
 
 func TestRun_SecondConcurrentRunFailsFast(t *testing.T) {
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	ledgerPath, err := ingest.LedgerPath()
 	if err != nil {
 		t.Fatal(err)
@@ -540,7 +558,7 @@ func TestRun_SecondConcurrentRunFailsFast(t *testing.T) {
 
 func TestRun_DoubleDashAfterValueTakingFlagIsUsageError(t *testing.T) {
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	source := sourceFixture(t)
 
 	code, stdout, stderr := run("--format", "--", source)
@@ -598,7 +616,7 @@ func TestRun_ForceBeforeDoubleDashStillForces(t *testing.T) {
 func TestRun_FlagsAfterDoubleDashAreLiteral(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	isolateHome(t, t.TempDir())
 	source := sourceFixture(t)
 
 	code, _, stderr := run(source, "--", "dest")
@@ -621,7 +639,7 @@ func TestRun_FlagsAfterDoubleDashAreLiteral(t *testing.T) {
 
 func TestRun_CorruptLedgerFailsClosedBeforeWritingAnything(t *testing.T) {
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	ledgerPath := filepath.Join(dataHome, "skills-mapper", "ingest-log.json")
 	if err := os.MkdirAll(filepath.Dir(ledgerPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -648,7 +666,7 @@ func TestRun_CorruptLedgerFailsClosedBeforeWritingAnything(t *testing.T) {
 
 func TestRun_UnsupportedLedgerVersionFailsClosed(t *testing.T) {
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	ledgerPath := filepath.Join(dataHome, "skills-mapper", "ingest-log.json")
 	if err := os.MkdirAll(filepath.Dir(ledgerPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -678,16 +696,16 @@ func TestRun_LedgerSaveFailureSaysSkillsWereWritten(t *testing.T) {
 		t.Fatal("this test needs a non-root user: root ignores directory permissions")
 	}
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	ledgerPath := filepath.Join(dataHome, "skills-mapper", "ingest-log.json")
 	ledgerDirectory := filepath.Dir(ledgerPath)
 	if err := os.MkdirAll(ledgerDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// The lock files (ms takes sm's state lock and its own ledger lock)
+	// The lock files (ms takes sm's shared lock and its own ledger lock)
 	// already exist so state.Lock succeeds in a directory that is then
 	// read-only, which makes only the ledger save fail.
-	for _, lockPath := range []string{ledgerPath + ".lock", filepath.Join(ledgerDirectory, "state.json.lock")} {
+	for _, lockPath := range []string{ledgerPath + ".lock", filepath.Join(ledgerDirectory, "sm.lock")} {
 		if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}

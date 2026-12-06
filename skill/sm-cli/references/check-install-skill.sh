@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # check-install-skill.sh - language-neutral conformance check for a tool's
-# install-skill and print-skill subcommands, against the Skill
-# Self-Installation Specification v0.6 and the Skills Directory Specification
-# v0.3 (store location, including SM_DEFAULT_STORE_DIR).
+# install-skill and print-skill subcommands, as described in
+# building-skill-aware-tools.md next to this script: the default store is
+# ~/skills, SM_DEFAULT_STORE_DIR moves it, and --dir DIR installs into DIR.
 #
 # Usage: bash check-install-skill.sh '<tool command>' <skill-name>
 #   '<tool command>' is how to run the tool; it is split on whitespace, so
@@ -10,7 +10,7 @@
 #   <skill-name> is the name the tool's carried skill declares.
 #
 # Every check runs in a throwaway HOME and XDG_DATA_HOME, so the real store is
-# never touched. Prints one PASS:/FAIL: line per check and exits 0 only when
+# never touched; the default store is therefore <throwaway HOME>/skills. Prints one PASS:/FAIL: line per check and exits 0 only when
 # every check passes (1 when any fails, 2 on a usage error).
 set -u
 
@@ -84,7 +84,7 @@ onlyEntry() {
 
 home="$work/home"
 dataHome="$work/data"
-store="$dataHome/skills"
+store="$home/skills"
 installed="$store/$skillName"
 cwd="$work/cwd"
 
@@ -110,16 +110,21 @@ fi
 # 2. install into a store that does not exist yet
 if runTool "$home" "$dataHome" unset "" "$cwd" install install-skill; then
   if [ -f "$installed/SKILL.md" ] && cmp -s "$installed/SKILL.md" "$printed"; then
-    pass "install-skill creates the store and installs $skillName; SKILL.md matches print-skill byte for byte"
+    pass "install-skill creates the store ~/skills and installs $skillName; SKILL.md matches print-skill byte for byte"
   else
-    fail "install-skill exited 0 but $installed/SKILL.md is missing or differs from print-skill output"
+    fail "install-skill exited 0 but ~/skills/$skillName/SKILL.md is missing or differs from print-skill output"
+  fi
+  if [ ! -e "$dataHome/skills" ]; then
+    pass "install-skill does not write to the old default store \$XDG_DATA_HOME/skills"
+  else
+    fail "install-skill must install into ~/skills, not \$XDG_DATA_HOME/skills"
   fi
 else
   fail "install-skill into an empty store exited non-zero: $(head -c 300 "$work/install.err")"
 fi
 
 # 3. nothing left behind (staging or set-aside directories)
-if [ -d "$store" ] && onlyEntry "$store" "$skillName" && onlyEntry "$dataHome" "skills"; then
+if [ -d "$store" ] && onlyEntry "$store" "$skillName" && onlyEntry "$home" "skills"; then
   pass "install-skill leaves nothing but the skill in the store and nothing beside the store"
 else
   fail "install-skill left extra entries in $store or its parent (staging not cleaned up?)"
@@ -174,17 +179,18 @@ done
 # 7. SM_DEFAULT_STORE_DIR set to an absolute path
 envStore="$work/env-store"
 envData="$work/env-data"
+before="$(snapshot "$store")"
 if runTool "$home" "$envData" set "$envStore" "$cwd" envabsolute install-skill &&
-  [ -f "$envStore/$skillName/SKILL.md" ] && [ ! -e "$envData/skills" ]; then
-  pass "install-skill honors an absolute $envName and does not write under XDG_DATA_HOME"
+  [ -f "$envStore/$skillName/SKILL.md" ] && [ ! -e "$envData/skills" ] && [ "$before" = "$(snapshot "$store")" ]; then
+  pass "install-skill honors an absolute $envName and does not write to ~/skills"
 else
-  fail "install-skill must install into \$$envName when it is set, not under XDG_DATA_HOME"
+  fail "install-skill must install into \$$envName when it is set, not into ~/skills"
 fi
 
 # 8. SM_DEFAULT_STORE_DIR with a leading ~
 tildeData="$work/tilde-data"
 if runTool "$home" "$tildeData" set "~/tilde-store" "$cwd" envtilde install-skill &&
-  [ -f "$home/tilde-store/$skillName/SKILL.md" ] && [ ! -e "$tildeData/skills" ]; then
+  [ -f "$home/tilde-store/$skillName/SKILL.md" ] && [ ! -e "$tildeData/skills" ] && [ "$before" = "$(snapshot "$store")" ]; then
   pass "install-skill expands a leading ~ in $envName to \$HOME"
 else
   fail "install-skill must expand a leading ~ in $envName to \$HOME"
@@ -194,10 +200,11 @@ fi
 emptyData="$work/empty-data"
 runTool "$home" "$emptyData" set "" "$cwd" envempty install-skill
 failureStatus=$?
-if [ "$failureStatus" -ne 0 ] && grep -q "$envName" "$work/envempty.err" && [ ! -e "$emptyData/skills" ]; then
+if [ "$failureStatus" -ne 0 ] && grep -q "$envName" "$work/envempty.err" && [ ! -e "$emptyData/skills" ] &&
+  [ "$before" = "$(snapshot "$store")" ]; then
   pass "an empty $envName is an error naming the variable (exit $failureStatus) and writes nothing"
 else
-  fail "an empty $envName must fail with an error naming the variable and must not fall back to XDG_DATA_HOME"
+  fail "an empty $envName must fail with an error naming the variable and must not fall back to ~/skills"
 fi
 
 # 10. SM_DEFAULT_STORE_DIR relative is an error, with no fallback
@@ -206,7 +213,7 @@ relativeCwd="$work/relative-cwd"
 runTool "$home" "$relativeData" set "relative/store" "$relativeCwd" envrelative install-skill
 relativeStatus=$?
 if [ "$relativeStatus" -ne 0 ] && grep -q "$envName" "$work/envrelative.err" &&
-  [ ! -e "$relativeData/skills" ] && [ ! -e "$relativeCwd/relative" ]; then
+  [ ! -e "$relativeData/skills" ] && [ ! -e "$relativeCwd/relative" ] && [ "$before" = "$(snapshot "$store")" ]; then
   pass "a relative $envName is an error naming the variable and writes nothing"
 else
   fail "a relative $envName must fail with an error naming the variable and write nothing"
@@ -217,6 +224,42 @@ if [ "$refusedStatus" -ne 0 ] && [ "$failureStatus" -ne 0 ] && [ "$refusedStatus
   pass "refused (exit $refusedStatus) and failure (exit $failureStatus) have distinct exit statuses"
 else
   fail "refused (exit $refusedStatus) and failure (exit $failureStatus) must be distinct non-zero exit statuses"
+fi
+
+# 12. --dir DIR installs into DIR, beating SM_DEFAULT_STORE_DIR and the default
+dirStore="$work/dir-store"
+dirEnvStore="$work/dir-env-store"
+if runTool "$home" "$dataHome" set "$dirEnvStore" "$cwd" dirabsolute install-skill --dir "$dirStore" &&
+  [ -f "$dirStore/$skillName/SKILL.md" ] && cmp -s "$dirStore/$skillName/SKILL.md" "$printed" &&
+  [ ! -e "$dirEnvStore" ] && [ "$before" = "$(snapshot "$store")" ]; then
+  pass "install-skill --dir DIR installs into DIR, not into \$$envName or ~/skills"
+else
+  fail "install-skill --dir DIR must install into DIR, ahead of \$$envName and ~/skills: $(head -c 300 "$work/dirabsolute.err")"
+fi
+
+# 13. --dir with a leading ~ and with a relative path
+if runTool "$home" "$dataHome" unset "" "$cwd" dirtilde install-skill --dir "~/dir-tilde" &&
+  [ -f "$home/dir-tilde/$skillName/SKILL.md" ]; then
+  pass "install-skill --dir expands a leading ~ to \$HOME"
+else
+  fail "install-skill --dir must expand a leading ~ to \$HOME"
+fi
+dirCwd="$work/dir-cwd"
+if runTool "$home" "$dataHome" unset "" "$dirCwd" dirrelative install-skill --dir "rel-store" &&
+  [ -f "$dirCwd/rel-store/$skillName/SKILL.md" ]; then
+  pass "install-skill --dir takes a relative path from the current directory"
+else
+  fail "install-skill --dir must take a relative path from the current directory"
+fi
+
+# 14. an empty --dir is an error that writes nothing (never "the default store")
+emptyDirData="$work/empty-dir-data"
+runTool "$home" "$emptyDirData" unset "" "$cwd" dirempty install-skill --dir ""
+emptyDirStatus=$?
+if [ "$emptyDirStatus" -ne 0 ] && [ "$before" = "$(snapshot "$store")" ] && [ ! -e "$emptyDirData" ]; then
+  pass "install-skill --dir with an empty value is an error (exit $emptyDirStatus) and writes nothing"
+else
+  fail "install-skill --dir with an empty value must fail and write nothing, not fall back to the default store"
 fi
 
 if [ "$failures" -gt 0 ]; then

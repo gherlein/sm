@@ -33,22 +33,30 @@ The closest existing standards leave the gap open:
   not a skills directory.
 - **XDG Base Directory Specification** — the authority on where user data goes
   on Linux (`${XDG_DATA_HOME:-~/.local/share}`). No skills convention has
-  claimed a subpath, but it is the obvious neutral home.
+  claimed a subpath. It was this project's first choice, but a store is
+  content a person edits and reviews, so it now lives at `~/skills`.
 
 ## The solution: one canonical store, fan-out to agents
 
 Declare the standard: skills live in one place,
 
 ```
-${XDG_DATA_HOME:-~/.local/share}/skills/<name>/SKILL.md
+~/skills/<name>/SKILL.md
 ```
 
 and make every agent's proprietary entry a link back to that canonical copy (or,
 where a link cannot reach, a managed copy of it).
 
+Since version 0.4 of the specification that place is the shorter, user-visible
+`~/skills` (or `$SM_DEFAULT_STORE_DIR`): the store is content a person works in,
+not hidden application data. The earlier XDG location stays a legacy location
+that consumers keep reading, so producers built against either version are
+found. The principle is unchanged: one agent-neutral place, fanned out to every
+agent.
+
 ```mermaid
 flowchart LR
-    SRC["producers:<br/>git clone, .deb, embedded binary"] -->|write| CAN["canonical store<br/>$XDG_DATA_HOME/skills/&lt;name&gt;"]
+    SRC["producers:<br/>git clone, .deb, embedded binary"] -->|write| CAN["canonical store<br/>~/skills/&lt;name&gt;"]
     CAN -->|"symlink or copy"| C["~/.claude/skills/&lt;name&gt;"]
     CAN -->|"symlink or copy"| G["~/.copilot/skills/&lt;name&gt;"]
     CAN -->|"symlink or copy"| P["pi / oh-my-pi / hax / kit dirs"]
@@ -63,7 +71,7 @@ Why this wins:
 - **Proprietary knowledge is isolated** in one place — the fan-out — not smeared
   across every producer.
 - **Graceful path to a real standard.** The day an agent reads
-  `$XDG_DATA_HOME/skills` directly, stop fanning out to it; the canonical copy
+  `~/skills` directly, stop fanning out to it; the canonical copy
   is already in the right place.
 
 ## Two artifacts, two jobs
@@ -75,18 +83,19 @@ Why this wins:
 
 2. **`sm`, the transition tool** — [`docs/DESIGN.md`](docs/DESIGN.md). Until
    agents read the store natively, `sm` mirrors the store into each agent's
-   proprietary directory — with symlinks, or with real copies (`--copy`) for
-   sandbox and container homes — and keeps that mirror reconciled. Its job is
+   proprietary directory — with symlinks, or with real copies (a dest marked
+   `copy`) for sandbox and container homes — and keeps that mirror reconciled. Its job is
    placement, nothing more: list the store, link or copy into each agent,
    reconcile. It does **not** populate the store, fetch anything, or transform
    skills.
 
-   `sm sync` mirrors the whole store into every configured agent. `sm map` is
-   its selective twin: given a profile (a short list of skill names) and a
-   folder, it places just that subset of the store there, so a one-shot
-   sub-agent run, or a deliberately narrow agent, sees only the skills it
-   needs, still as links back to the one canonical copy. `sm unmap` takes that
-   subset back out when the run is done.
+   What to place where is a **config**: the source folders, the dests, and
+   optionally the only skills to place. The default config mirrors the whole
+   store into every agent. Any other config is a profile: a short list of
+   skills placed into one folder, so a one-shot sub-agent run, a container
+   home, or a deliberately narrow agent sees only the skills it needs, still as
+   links back to the one canonical copy. Each config keeps its own record of
+   what it placed, so a special run never disturbs the everyday setup.
 
 ### `ms`, the ingest complement
 
@@ -113,14 +122,15 @@ stages into it, a binary that writes its embedded `SKILL.md`. `sm`'s only job is
 collision/resolve logic entirely: the flat store makes each skill name unique by
 construction, so there is nothing to resolve.
 
-What `sm` is told is which agents to mirror into. That lives in a new, narrow
-config — `agents.toml`, a plain list of agents and their skills folders — not a
-source manifest. `sm` can populate it for you by probing for the agents already
-installed on the machine. `sm` also keeps a private state file
-(`$XDG_DATA_HOME/skills-mapper/state.json`) recording every link and copy it
-makes; that record is the basis of the safety model below, because `sm` removes
-only what it recorded and can still identify as its own. The store itself
-stays neutral and holds nothing of `sm`'s.
+What `sm` is told is where to read and where to place. That lives in a narrow
+config — `config.json`: the source folders, the agents (dests) and their skills
+folders, and optionally a list of skills — not a source manifest. `sm` can
+populate it for you by probing for the agents already installed on the machine,
+and other configs passed with `--config` serve as profiles. `sm` also keeps a
+private ledger per config (under `~/.local/state/skills-mapper/`) recording
+every link and copy it makes; that record is the basis of the safety model
+below, because `sm` removes only what it recorded and can still identify as its
+own. The store itself stays neutral and holds nothing of `sm`'s.
 
 ## Philosophy
 
@@ -131,7 +141,7 @@ stays neutral and holds nothing of `sm`'s.
   skill folders it finds inside plugin trees, and flags them as third-party.
 - **Adaptation is placement, not transformation.** Because there is one
   standard, "adapt to each agent" collapses to putting the standard files where
-  each agent looks — symlinks, or real copies (`--copy`) when the destination is
+  each agent looks — symlinks, or real copies (copy mode) when the destination is
   a sandbox or container home a symlink could not reach into.
 - **Maximally dumb and neutral.** `sm` sees a directory of skills it did not
   create and mirrors it. It never populates the store.
@@ -141,7 +151,7 @@ stays neutral and holds nothing of `sm`'s.
   or an agent's own files.
 - **Skills are trusted code.** A skill is instructions an agent will follow
   with the agent's permissions, and `sm sync` hands every skill to every agent
-  (`sm map` narrows that only for the folders it is pointed at).
+  (a profile config narrows that only for the folders it names).
   What enters the store must be reviewed; `ms` says when it ingested plugin
   (third-party) skills and records where every ingested skill came from.
 
@@ -156,5 +166,5 @@ stays neutral and holds nothing of `sm`'s.
   a possible later addition.
 - Windows and untested platforms — v1 targets Linux (tested) and macOS (builds,
   untested). Windows is untested and unsupported
-  (symlinks need extra privileges there, and `--copy`, which exists for sandbox
+  (symlinks need extra privileges there, and copy mode, which exists for sandbox
   and container homes, is not a supported Windows path either).

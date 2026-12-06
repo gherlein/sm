@@ -34,7 +34,7 @@ const (
 	flagTerminator = "--"
 
 	// stateLockHolder and ledgerLockHolder name the tools each lock belongs to
-	// in its contention message: the state lock is shared by sm and ms (ms
+	// in its contention message: sm's lock is shared by sm and ms (ms
 	// takes it so an sm sync never sees a store skill mid-swap), the ledger
 	// lock is ms's own.
 	stateLockHolder  = state.StateLockHolder
@@ -142,11 +142,11 @@ func Run(args []string, stdout, stderr io.Writer) (exitCode int) {
 	var ledger ingest.Ledger
 	var ledgerPath string
 	if !*dryRun {
-		// The sm state lock comes first, then the ledger lock, always in this
+		// sm's shared lock comes first, then the ledger lock, always in this
 		// order; sm never takes the ledger lock, so the two cannot deadlock.
 		// Holding sm's lock keeps a concurrent sm sync from reconciling while
 		// a --force swap has a store skill moved aside.
-		statePath, err := state.DefaultPath()
+		lockPath, err := state.LockPath()
 		if err != nil {
 			fmt.Fprintf(stderr, "ms: %v\n", err)
 			return exitError
@@ -156,8 +156,13 @@ func Run(args []string, stdout, stderr io.Writer) (exitCode int) {
 			fmt.Fprintf(stderr, "ms: %v\n", err)
 			return exitError
 		}
+		legacyLedgerPath, err := ingest.LegacyLedgerPath()
+		if err != nil {
+			fmt.Fprintf(stderr, "ms: %v\n", err)
+			return exitError
+		}
 		for _, lock := range []struct{ path, holder string }{
-			{statePath, stateLockHolder},
+			{lockPath, stateLockHolder},
 			{ledgerPath, ledgerLockHolder},
 		} {
 			unlock, lockErr := state.Lock(lock.path, lock.holder)
@@ -174,7 +179,7 @@ func Run(args []string, stdout, stderr io.Writer) (exitCode int) {
 				}
 			}()
 		}
-		ledger, err = ingest.LoadLedger(ledgerPath)
+		ledger, err = ingest.LoadLedgerOrLegacy(ledgerPath, legacyLedgerPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "ms: %v\n", err)
 			return exitError
@@ -325,7 +330,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "usage: ms [flags] [--] <source> [dest]")
 	fmt.Fprintln(w, "  source  a proprietary agent skills folder, or the agent's home (e.g. ~/.claude)")
-	fmt.Fprintln(w, "  dest    destination store (default: $SM_DEFAULT_STORE_DIR, else $XDG_DATA_HOME/skills)")
+	fmt.Fprintln(w, "  dest    destination store (default: $SM_DEFAULT_STORE_DIR, else ~/skills)")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "examples")
 	fmt.Fprintln(w, "  ms --dry-run -v ~/.claude/skills    preview what would be copied")
@@ -342,14 +347,15 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --version           print the version")
 	fmt.Fprintln(w, "  --                  end of flags; everything after it is a path, even if it starts with '-'")
 	fmt.Fprintln(w, "subcommands (given as the first argument):")
-	fmt.Fprintln(w, "  install-skill [-f|--force]   install the carried skill into the store")
-	fmt.Fprintln(w, "  print-skill                  write the carried skill's SKILL.md to stdout")
+	fmt.Fprintln(w, "  install-skill [--dir DIR] [-f|--force]   install the carried skill into the store")
+	fmt.Fprintln(w, "  print-skill                              write the carried skill's SKILL.md to stdout")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "on this machine")
 	fmt.Fprintf(w, "  writes to      %s\n", helpinfo.DefaultStore())
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "after copying: move the originals out of the agent folder, then run 'sm sync'")
-	fmt.Fprintln(w, "so each agent sees the store's copy (see 'sm -h').")
+	fmt.Fprintln(w, "so each agent sees the store's copy (see 'sm -h'). A dest other than the")
+	fmt.Fprintln(w, "default store must be listed in the config's \"sources\" for sm to read it.")
 	fmt.Fprintln(w, "exit status: 0 ok, 1 error, 2 usage, 3 install-skill refused")
 }
 

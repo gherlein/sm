@@ -17,7 +17,7 @@ func TestDoSync_CopyMaterializesRealDirectories(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
 
-	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log)
+	summary, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log)
 	if err != nil {
 		t.Fatalf("doSync copy: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestDoSync_CopyMaterializesRealDirectories(t *testing.T) {
 func TestDoSync_CopyRefreshesOnStoreChange(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	// Change the store skill, then re-sync: the copy must track the edit.
@@ -60,7 +60,7 @@ func TestDoSync_CopyRefreshesOnStoreChange(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.storeDir, "alpha", "SKILL.md"), []byte(newBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(fixture.agentDir, "alpha", "SKILL.md"))
@@ -75,13 +75,13 @@ func TestDoSync_CopyRefreshesOnStoreChange(t *testing.T) {
 func TestDoSync_CopyReconcilesRemoved(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(filepath.Join(fixture.storeDir, "beta")); err != nil {
 		t.Fatal(err)
 	}
-	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log)
+	summary, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestDoSync_CopyLeavesHandPlacedDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(handAlpha, "MINE"), []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(log.String(), "not managed by sm") {
@@ -133,10 +133,10 @@ func TestDoSync_CopyLeavesHandPlacedDirectory(t *testing.T) {
 func TestDoClean_RemovesCopies(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := doClean(fixture.cfg, fixture.statePath, "", false, &log); err != nil {
+	if _, err := testClean(fixture.cfg, fixture.statePath, "", false, &log); err != nil {
 		t.Fatalf("doClean: %v", err)
 	}
 	for _, name := range []string{"alpha", "beta"} {
@@ -153,12 +153,12 @@ func TestDoClean_RemovesCopies(t *testing.T) {
 func TestDoSync_CopyDryRunReportsRefreshes(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	// A dry-run with both copies already present should report two refreshes and
 	// change nothing on disk.
-	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true, DryRun: true}, &log)
+	summary, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true, DryRun: true}, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,11 +171,11 @@ func TestDoSync_CopyWarnsOnModeSwitch(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
 	// First create a symlink entry, then attempt a copy sync into the same dir.
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	log.Reset()
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(log.String(), "managed by sm in symlink mode") {
@@ -196,7 +196,7 @@ func TestDoSync_CopyRefreshRecordsNewSourceWhenAsideCleanupFails(t *testing.T) {
 	}
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	newStore := filepath.Join(filepath.Dir(fixture.storeDir), "store-b")
@@ -229,7 +229,7 @@ func TestDoSync_CopyRefreshRecordsNewSourceWhenAsideCleanupFails(t *testing.T) {
 	})
 
 	log.Reset()
-	summary, err := doSync(fixture.cfg, []string{newStore}, fixture.statePath, syncOptions{CopyMode: true}, &log)
+	summary, err := testSync(fixture.cfg, []string{newStore}, fixture.statePath, testOpts{CopyMode: true}, &log)
 	if err != nil {
 		t.Fatalf("doSync must succeed when only the old copy's cleanup failed: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestDoSync_CopyRefreshKeepsOldWhenCopyFails(t *testing.T) {
 	requireNonRoot(t, "root can read a mode-0 file, so the refresh would not fail")
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	copyDir := filepath.Join(fixture.agentDir, "alpha")
@@ -276,7 +276,7 @@ func TestDoSync_CopyRefreshKeepsOldWhenCopyFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log)
+	summary, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log)
 	if err == nil {
 		t.Fatal("expected the refresh to fail on an unreadable source file")
 	}
@@ -323,7 +323,7 @@ func TestDoSync_CopySymlinkedStoreSkillIsMaterializedAsRealDir(t *testing.T) {
 	}
 	var log bytes.Buffer
 
-	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log)
+	summary, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log)
 	if err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestDoSync_CopyReportsSkippedEntries(t *testing.T) {
 	}
 	var log bytes.Buffer
 
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
 	if !strings.Contains(log.String(), "warning: fake: skipped ") || !strings.Contains(log.String(), filepath.Join("alpha", "outside")) {
@@ -376,7 +376,7 @@ func TestDoSync_CopyReportsSkippedEntries(t *testing.T) {
 func TestDoSync_CopyLostAndUnmanagedWarnsOnce(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	copyDir := filepath.Join(fixture.agentDir, "alpha")
@@ -391,7 +391,7 @@ func TestDoSync_CopyLostAndUnmanagedWarnsOnce(t *testing.T) {
 	}
 
 	log.Reset()
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true}, &log); err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
 	if count := strings.Count(log.String(), "warning:"); count != 1 {

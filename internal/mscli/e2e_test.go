@@ -210,39 +210,41 @@ func TestBundledContentPreserved(t *testing.T) {
 	assertNoMarkers(t, dest)
 }
 
+// The default destination is ~/skills whatever XDG_DATA_HOME says; only
+// SM_DEFAULT_STORE_DIR or an explicit dest moves it.
 func TestDefaultDest(t *testing.T) {
-	root := t.TempDir()
-	xdg := filepath.Join(root, "xdg")
-	t.Setenv("XDG_DATA_HOME", xdg)
-	t.Setenv("HOME", filepath.Join(root, "home"))
-	source := filepath.Join(root, "src")
-	writeSkill(t, filepath.Join(source, "foo"), "foo")
+	for _, xdgValue := range []string{"xdg", ""} {
+		root := t.TempDir()
+		home := filepath.Join(root, "home")
+		xdg := ""
+		if xdgValue != "" {
+			xdg = filepath.Join(root, xdgValue)
+		}
+		t.Setenv("XDG_DATA_HOME", xdg)
+		t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
+		t.Setenv("HOME", home)
+		source := filepath.Join(root, "src")
+		writeSkill(t, filepath.Join(source, "foo"), "foo")
 
-	code, stdout, stderr := runMS(t, source)
-	assertExit(t, code, exitOK, stdout, stderr)
-	assertEntries(t, filepath.Join(xdg, "skills"), "foo")
-	if got := readFile(t, filepath.Join(xdg, "skills", "foo", "SKILL.md")); got != skillContent("foo") {
-		t.Errorf("SKILL.md = %q", got)
+		code, stdout, stderr := runMS(t, source)
+		assertExit(t, code, exitOK, stdout, stderr)
+		assertEntries(t, filepath.Join(home, "skills"), "foo")
+		if got := readFile(t, filepath.Join(home, "skills", "foo", "SKILL.md")); got != skillContent("foo") {
+			t.Errorf("SKILL.md = %q", got)
+		}
+		if exists(filepath.Join(home, ".local", "share", "skills")) || (xdg != "" && exists(filepath.Join(xdg, "skills"))) {
+			t.Errorf("XDG_DATA_HOME=%q: wrote to the legacy store", xdg)
+		}
+		if !exists(filepath.Join(root, "state", "skills-mapper", "ingest-log.json")) {
+			t.Errorf("ingest log not written under XDG_STATE_HOME")
+		}
 	}
-}
-
-func TestDefaultDestFallsBackToHome(t *testing.T) {
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	t.Setenv("XDG_DATA_HOME", "")
-	t.Setenv("HOME", home)
-	source := filepath.Join(root, "src")
-	writeSkill(t, filepath.Join(source, "foo"), "foo")
-
-	code, stdout, stderr := runMS(t, source)
-	assertExit(t, code, exitOK, stdout, stderr)
-	assertEntries(t, filepath.Join(home, ".local", "share", "skills"), "foo")
 }
 
 func TestExplicitDestLeavesDefaultUntouched(t *testing.T) {
 	root := t.TempDir()
-	xdg := filepath.Join(root, "xdg")
-	t.Setenv("XDG_DATA_HOME", xdg)
+	xdg := filepath.Join(root, "home", "skills")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	source := filepath.Join(root, "src")
 	dest := filepath.Join(root, "dest")
@@ -251,7 +253,7 @@ func TestExplicitDestLeavesDefaultUntouched(t *testing.T) {
 	code, stdout, stderr := runMS(t, source, dest)
 	assertExit(t, code, exitOK, stdout, stderr)
 	assertEntries(t, dest, "foo")
-	if exists(filepath.Join(xdg, "skills")) {
+	if exists(xdg) {
 		t.Errorf("default store was touched")
 	}
 }

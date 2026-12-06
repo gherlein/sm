@@ -2,80 +2,73 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
 
 	"github.com/gherlein/sm/internal/agents"
+	"github.com/gherlein/sm/internal/config"
 	"github.com/gherlein/sm/internal/probe"
 )
 
-// doProbe detects installed agents and appends the confirmed ones to the
-// config. A missing config means "no agents yet", not a failure, because
-// probe is the way a first config gets created.
+// loadForProbe returns the config file at cfgPath as written and its loaded
+// dests. A missing config means "no dests yet", not a failure, because probe
+// is a way a first config gets created.
+func loadForProbe(cfgPath string) (config.File, []agents.Agent, error) {
+	file, err := config.Read(cfgPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return config.File{}, nil, nil
+	}
+	if err != nil {
+		return config.File{}, nil, err
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return config.File{}, nil, err
+	}
+	return file, cfg.Agents, nil
+}
+
+// doProbe detects installed agents and adds the confirmed ones to the
+// config's dests, writing the file only when something was added.
 func doProbe(cfgPath string, home string, onPath func(string) bool, confirm func(probe.Found) bool, out io.Writer) ([]string, error) {
 	found, err := probe.Detect(agents.Registry(), home, onPath)
 	if err != nil {
 		return nil, err
 	}
-
-	existing, err := loadExistingAgents(cfgPath)
+	file, configured, err := loadForProbe(cfgPath)
 	if err != nil {
 		return nil, err
 	}
-
-	added, err := probe.AddMissing(cfgPath, found, existing, confirm)
-	if err != nil {
-		return nil, err
-	}
+	updated, added := probe.AddMissing(file, configured, found, confirm)
 	if len(added) == 0 {
 		fmt.Fprintln(out, "no new agents added")
 		return added, nil
+	}
+	if err := config.Write(cfgPath, updated); err != nil {
+		return nil, err
 	}
 	fmt.Fprintf(out, "added to %s: %s\n", cfgPath, strings.Join(added, ", "))
 	return added, nil
 }
 
-// loadExistingAgents treats a missing config as no agents; a real read or
-// parse failure propagates.
-func loadExistingAgents(cfgPath string) ([]agents.Agent, error) {
-	if _, err := os.Stat(cfgPath); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("stat %s: %w", cfgPath, err)
-	}
-	cfg, err := agents.Load(cfgPath)
-	if err != nil {
-		return nil, err
-	}
-	return cfg.Agents, nil
-}
-
 // doProbeDryRun reports the agents probe would add without touching cfgPath.
-// It has its own path so the output stays coherent instead of running the
-// write path with a confirm that always declines.
 func doProbeDryRun(cfgPath, home string, onPath func(string) bool, out io.Writer) ([]string, error) {
 	found, err := probe.Detect(agents.Registry(), home, onPath)
 	if err != nil {
 		return nil, err
 	}
-	existing, err := loadExistingAgents(cfgPath)
+	_, configured, err := loadForProbe(cfgPath)
 	if err != nil {
 		return nil, err
 	}
-	configured := make(map[string]bool, len(existing))
-	for _, agent := range existing {
-		configured[agent.Name] = true
-	}
 	var wouldAdd []string
-	for _, candidate := range found {
-		if configured[candidate.Name] {
-			continue
-		}
+	for _, candidate := range probe.Missing(configured, found) {
 		fmt.Fprintf(out, "would add %s (%s)\n", candidate.Name, candidate.Dir)
 		wouldAdd = append(wouldAdd, candidate.Name)
 	}
@@ -89,6 +82,7 @@ func doProbeDryRun(cfgPath, home string, onPath func(string) bool, out io.Writer
 
 func runProbe(ctx commandContext) int {
 	flags := flag.NewFlagSet("probe", flag.ContinueOnError)
+	configFlag := flags.String("config", "", configFlagUsage)
 	assumeYes := flags.Bool("yes", false, "add every detected agent without prompting")
 	dryRun := flags.Bool("dry-run", false, "report detected agents without writing")
 	if code, done := parseFlags(flags, ctx); done {
@@ -100,10 +94,16 @@ func runProbe(ctx commandContext) int {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
 	}
-	configPath, err := agents.DefaultConfigPath()
+	configPath, err := config.Resolve(*configFlag)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
+	}
+	if exists, err := config.Exists(configPath); err == nil && !exists {
+		if hint := migrateHint(configPath); hint != "" {
+			fmt.Fprintf(ctx.stderr, "sm: probe refused: %s\n", hint)
+			return exitError
+		}
 	}
 
 	stdin := bufio.NewReader(os.Stdin)

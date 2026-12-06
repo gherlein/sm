@@ -62,12 +62,12 @@ func TestDoStatus_ReportsCounts(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
+	if err := testStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 
 	report := out.String()
-	for _, want := range []string{"store: 3 skills", "owned=1", "missing=1", "unmanaged=1", "dangling=0"} {
+	for _, want := range []string{"source: 3 skills", "owned=1", "missing=1", "unmanaged=1", "dangling=0"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report missing %q:\n%s", want, report)
 		}
@@ -100,7 +100,7 @@ func TestDoStatus_ReportsDangling(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
+	if err := testStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	for _, want := range []string{"owned=1", "dangling=1", "missing=0"} {
@@ -120,10 +120,10 @@ func TestDoStatus_ListsOrphanedTargets(t *testing.T) {
 	if err := current.Save(fixture.statePath); err != nil {
 		t.Fatal(err)
 	}
-	wantLine := "orphaned target: " + droppedDir + " (2 entries)\n"
+	wantLine := "orphaned target: " + droppedDir + " (2 entries; remove with: sm clean --orphans)\n"
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
+	if err := testStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	report := out.String()
@@ -135,14 +135,6 @@ func TestDoStatus_ListsOrphanedTargets(t *testing.T) {
 	if agentLine < 0 || orphanLine < agentLine {
 		t.Errorf("orphan line should follow the agent lines:\n%s", report)
 	}
-
-	out.Reset()
-	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, false, &out); err != nil {
-		t.Fatalf("doStatus: %v", err)
-	}
-	if strings.Contains(out.String(), "orphaned target") {
-		t.Errorf("orphans listed outside orphan scope:\n%s", out.String())
-	}
 }
 
 // R27: a recorded link whose target is gone is dangling even when the store
@@ -150,7 +142,7 @@ func TestDoStatus_ListsOrphanedTargets(t *testing.T) {
 func TestDoStatus_CountsBrokenLinkAsDangling(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(fixture.storeDir); err != nil {
@@ -160,7 +152,7 @@ func TestDoStatus_CountsBrokenLinkAsDangling(t *testing.T) {
 	writeSkill(t, newStore, "alpha")
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, []string{newStore}, fixture.statePath, true, &out); err != nil {
+	if err := testStatus(fixture.cfg, []string{newStore}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	for _, want := range []string{"owned=0", "missing=0", "unmanaged=0", "dangling=1"} {
@@ -175,49 +167,70 @@ func TestDoStatus_PrintsStoreWarnings(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	writeSkill(t, fixture.storeDir, "Upper")
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
+	if err := testStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	if !strings.Contains(out.String(), "warning: skipping \"Upper\"") {
 		t.Errorf("store warning not printed:\n%s", out.String())
 	}
-	if !strings.Contains(out.String(), "store: 1 skills") {
+	if !strings.Contains(out.String(), "source: 1 skills") {
 		t.Errorf("store count wrong:\n%s", out.String())
 	}
 }
 
-func TestDoStatus_LabelsAliasedProvisionedAndOrphanedTargetsDistinctly(t *testing.T) {
+func TestDoStatus_LabelsAliasedAndOrphanedTargetsDistinctly(t *testing.T) {
 	fixture := newHomeFixture(t, "alpha", "beta")
 	aliasDir := fixture.aliasOf(t)
-	containerHome := filepath.Join(fixture.root, "ctr-home")
-	provisionedDir := filepath.Join(containerHome, ".claude", "skills")
 	droppedDir := filepath.Join(fixture.home, ".pi", "skills")
 	current := loadState(t, fixture.statePath)
-	for _, dir := range []string{fixture.agentDir, provisionedDir, droppedDir} {
+	for _, dir := range []string{fixture.agentDir, droppedDir} {
 		seedOwnedLink(t, current, dir, "alpha", filepath.Join(fixture.storeDir, "alpha"))
 	}
-	seedOwnedLink(t, current, provisionedDir, "beta", filepath.Join(fixture.storeDir, "beta"))
 	current.Targets[aliasDir] = state.Target{Links: map[string]string{"alpha": filepath.Join(fixture.storeDir, "alpha")}}
 	if err := current.Save(fixture.statePath); err != nil {
 		t.Fatal(err)
 	}
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
+	if err := testStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus: %v", err)
 	}
 	report := out.String()
 	for _, want := range []string{
-		"aliased target: " + aliasDir + " (same directory as agent fake)\n",
-		"provisioned target: " + provisionedDir + " (2 entries; clean with: sm clean --agent-home " + containerHome + ")\n",
-		"orphaned target: " + droppedDir + " (1 entries)\n",
+		"aliased target: " + aliasDir + " (same directory as dest fake)\n",
+		"orphaned target: " + droppedDir + " (1 entries; remove with: sm clean --orphans)\n",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report lacks %q:\n%s", want, report)
 		}
 	}
-	if strings.Count(report, "target: ") != 3 {
-		t.Errorf("want exactly three target lines:\n%s", report)
+	if strings.Count(report, "target: ") != 2 {
+		t.Errorf("want exactly two target lines:\n%s", report)
+	}
+}
+
+// A config's "skills" list narrows status to those skills: one listed skill
+// that is not placed is missing, an unlisted recorded one is dangling (the
+// next sync removes it), and unlisted store skills are not counted.
+func TestDoStatus_SkillsListNarrowsCounts(t *testing.T) {
+	fixture := newSyncFixture(t, "alpha", "beta", "gamma")
+	current := loadState(t, fixture.statePath)
+	seedOwnedLink(t, current, fixture.agentDir, "alpha", filepath.Join(fixture.storeDir, "alpha"))
+	seedOwnedLink(t, current, fixture.agentDir, "gamma", filepath.Join(fixture.storeDir, "gamma"))
+	if err := current.Save(fixture.statePath); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fixture.cfg
+	cfg.Skills = []string{"alpha", "beta"}
+
+	var out bytes.Buffer
+	if err := testStatus(cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
+		t.Fatalf("doStatus: %v", err)
+	}
+	for _, want := range []string{"skills: 2 listed in the config", "owned=1 missing=1 unmanaged=0 dangling=1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report missing %q:\n%s", want, out.String())
+		}
 	}
 }
 
@@ -238,7 +251,7 @@ func TestDoStatus_UnresolvableStateKeyIsReportedNotFatal(t *testing.T) {
 	wantPrefix := "unclassifiable target: " + staleDir + " ("
 
 	var out bytes.Buffer
-	if err := doStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
+	if err := testStatus(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, true, &out); err != nil {
 		t.Fatalf("doStatus must not fail on one stale key: %v", err)
 	}
 	if !strings.Contains(out.String(), wantPrefix) {
@@ -249,7 +262,7 @@ func TestDoStatus_UnresolvableStateKeyIsReportedNotFatal(t *testing.T) {
 	}
 
 	out.Reset()
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", true, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", true, &out)
 	if err != nil {
 		t.Fatalf("doClean --orphans must not fail on one stale key: %v", err)
 	}

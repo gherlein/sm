@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/gherlein/sm/internal/cli"
+	"github.com/gherlein/sm/internal/state"
 )
 
 const (
@@ -30,6 +31,7 @@ type testEnv struct {
 	home       string
 	configHome string
 	dataHome   string
+	stateHome  string
 	storeDir   string
 	configPath string
 	statePath  string
@@ -43,10 +45,10 @@ func newEnv(t *testing.T) testEnv {
 		home:       filepath.Join(root, "home"),
 		configHome: filepath.Join(root, "config"),
 		dataHome:   filepath.Join(root, "data"),
+		stateHome:  filepath.Join(root, "state"),
 	}
-	environment.storeDir = filepath.Join(environment.dataHome, "skills")
-	environment.configPath = filepath.Join(environment.configHome, "skills-mapper", "agents.toml")
-	environment.statePath = filepath.Join(environment.dataHome, "skills-mapper", "state.json")
+	environment.storeDir = filepath.Join(environment.home, "skills")
+	environment.configPath = filepath.Join(environment.configHome, "skills-mapper", "config.json")
 	emptyBin := filepath.Join(root, "emptybin")
 	for _, dir := range []string{environment.home, emptyBin} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -56,6 +58,7 @@ func newEnv(t *testing.T) testEnv {
 	t.Setenv("HOME", environment.home)
 	t.Setenv("XDG_CONFIG_HOME", environment.configHome)
 	t.Setenv("XDG_DATA_HOME", environment.dataHome)
+	t.Setenv("XDG_STATE_HOME", environment.stateHome)
 	// A developer's SM_DEFAULT_STORE_DIR would otherwise replace the store
 	// every test expects under XDG_DATA_HOME.
 	t.Setenv(defaultStoreEnv, "")
@@ -64,6 +67,11 @@ func newEnv(t *testing.T) testEnv {
 	}
 	// An empty PATH keeps probe from detecting real agent binaries.
 	t.Setenv("PATH", emptyBin)
+	statePath, err := state.PathFor(environment.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment.statePath = statePath
 	return environment
 }
 
@@ -133,20 +141,38 @@ func addSkills(t *testing.T, storeDir string, names ...string) {
 	}
 }
 
-// writeAgents writes agents.toml from an agent-name to skills-dir map.
+// writeAgents writes config.json with one dest per agent-name to dir entry
+// and the default sources.
 func writeAgents(t *testing.T, environment testEnv, agentDirs map[string]string) {
 	t.Helper()
+	writeFile(t, environment.configPath, configJSON(agentDirs, nil, nil))
+}
+
+// configJSON renders a config with one dest per name (sorted) and, when not
+// nil, "sources" and "skills".
+func configJSON(agentDirs map[string]string, sources, skills []string) string {
 	names := make([]string, 0, len(agentDirs))
 	for name := range agentDirs {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var builder strings.Builder
-	builder.WriteString("[agents]\n")
-	for _, name := range names {
-		builder.WriteString(fmt.Sprintf("%s = %q\n", name, agentDirs[name]))
+	type dest struct {
+		Name string `json:"name"`
+		Dir  string `json:"dir"`
 	}
-	writeFile(t, environment.configPath, builder.String())
+	file := struct {
+		Sources []string `json:"sources,omitempty"`
+		Dests   []dest   `json:"dests"`
+		Skills  []string `json:"skills,omitempty"`
+	}{Sources: sources, Skills: skills, Dests: []dest{}}
+	for _, name := range names {
+		file.Dests = append(file.Dests, dest{Name: name, Dir: agentDirs[name]})
+	}
+	content, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	return string(content) + "\n"
 }
 
 func assertLink(t *testing.T, linkPath, wantTarget string) {
@@ -329,13 +355,13 @@ type statusCounts struct {
 }
 
 var statusLinePattern = regexp.MustCompile(`(?m)^(\S+)\s+owned=(\d+)\s+missing=(\d+)\s+unmanaged=(\d+)\s+dangling=(\d+)`)
-var storeLinePattern = regexp.MustCompile(`(?m)^store: (\d+)\b`)
+var storeLinePattern = regexp.MustCompile(`(?m)^source: (\d+)\b`)
 
 func parseStatus(t *testing.T, stdout string) (int, map[string]statusCounts) {
 	t.Helper()
 	storeMatch := storeLinePattern.FindStringSubmatch(stdout)
 	if storeMatch == nil {
-		t.Fatalf("no 'store: <count>' line in status output %q", stdout)
+		t.Fatalf("no 'source: <count>' line in status output %q", stdout)
 	}
 	storeCount, _ := strconv.Atoi(storeMatch[1])
 	perAgent := map[string]statusCounts{}

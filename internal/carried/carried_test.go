@@ -30,11 +30,13 @@ func demoSkill() carried.Skill {
 	}
 }
 
-// storeRoot points XDG_DATA_HOME at a fresh temp dir and returns the store path
-// (its skills/ subdirectory) and the store's parent, where staging happens.
+// storeRoot points HOME (and XDG_DATA_HOME) at a fresh temp dir and returns
+// the default store path (its skills/ subdirectory) and the store's parent,
+// where staging happens.
 func storeRoot(t *testing.T) (storeDir, parent string) {
 	t.Helper()
 	data := t.TempDir()
+	t.Setenv("HOME", data)
 	t.Setenv("XDG_DATA_HOME", data)
 	// A developer's SM_DEFAULT_STORE_DIR would otherwise replace this store.
 	t.Setenv(store.DefaultStoreEnv, "")
@@ -185,6 +187,46 @@ func TestInstall_SweepsLeftoverStageFromEarlierCrash(t *testing.T) {
 	}
 	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
 		t.Errorf("leftover stage not swept, stat err = %v", err)
+	}
+}
+
+// --dir installs into the named folder instead of the default store, takes
+// "~" and relative paths, and an empty value is a usage error.
+func TestInstall_DirFlagChoosesStore(t *testing.T) {
+	defaultStore, _ := storeRoot(t)
+	custom := filepath.Join(t.TempDir(), "team", "skills")
+	code, stdout, stderr := run(t, installAdapter, demoSkill(), "--dir", custom)
+	if code != 0 {
+		t.Fatalf("exit = %d; stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, filepath.Join(custom, demoName)) {
+		t.Errorf("stdout = %q, want the target named", stdout)
+	}
+	assertFile(t, filepath.Join(custom, demoName, "SKILL.md"), demoManifest)
+	if _, err := os.Stat(defaultStore); !os.IsNotExist(err) {
+		t.Errorf("default store touched, stat err = %v", err)
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := run(t, installAdapter, demoSkill(), "--dir=~/tilde-store"); code != 0 {
+		t.Fatalf("tilde: exit = %d; stderr=%q", code, stderr)
+	}
+	assertFile(t, filepath.Join(home, "tilde-store", demoName, "SKILL.md"), demoManifest)
+
+	t.Chdir(t.TempDir())
+	if code, _, stderr := run(t, installAdapter, demoSkill(), "--dir", "rel-store"); code != 0 {
+		t.Fatalf("relative: exit = %d; stderr=%q", code, stderr)
+	}
+	assertFile(t, filepath.Join("rel-store", demoName, "SKILL.md"), demoManifest)
+
+	for _, args := range [][]string{{"--dir", ""}, {"--dir="}} {
+		code, _, stderr := run(t, installAdapter, demoSkill(), args...)
+		if code != 2 || !strings.Contains(stderr, "--dir must not be empty") {
+			t.Errorf("%v: exit = %d stderr=%q, want a usage error", args, code, stderr)
+		}
 	}
 }
 

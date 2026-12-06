@@ -1,9 +1,12 @@
-// Package state records which entries sm created in each agent skills
-// directory, plans identity-based reconciliation against the desired set, and
-// serializes concurrent runs with a lock beside the state file.
+// Package state records which entries sm created in each destination
+// directory, one ledger per config file, plans identity-based reconciliation
+// against the desired set, and serializes concurrent runs with one lock shared
+// by every sm and ms run.
 package state
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/gherlein/sm/internal/pathutil"
@@ -26,12 +30,18 @@ const (
 
 	stateTempPattern = ".state-*.tmp"
 
-	stateDirName  = "skills-mapper"
-	stateFileName = "state.json"
+	stateDirName = "skills-mapper"
+	// ledgerSuffix ends every ledger file name; the stem names the config.
+	ledgerSuffix = ".state.json"
+	// ledgerHashBytes is how much of the config path's SHA-256 goes into a
+	// ledger name: enough that two configs never share a ledger by accident.
+	ledgerHashBytes = 4
+	// lockName is the base of the one lock file every sm and ms run shares.
+	lockName = "sm"
 
-	// lockSuffix names the lock file beside the state file; it is a separate
-	// file because state.json is replaced by rename on every save, which would
-	// silently drop a lock held on the old inode.
+	// lockSuffix names a lock file; locks are separate files because a ledger
+	// is replaced by rename on every save, which would silently drop a lock
+	// held on the old inode.
 	lockSuffix   = ".lock"
 	lockFileMode = 0o600
 )
@@ -41,38 +51,71 @@ const (
 // a store skill mid-swap), and the message cannot tell which one holds it.
 const StateLockHolder = "sm or ms"
 
-// Target holds what sm created in one agent directory. Links are symlink
-// entries; Copies are directories sm materialized in copy mode. Both are keyed
-// by skill name and valued by the store skill path. They are separate ledgers
-// so each reconciles independently and neither mode disturbs the other's
-// entries. Copies is omitempty so state written by a symlink-only setup is
-// byte-identical to before copy mode existed.
+// Target holds what sm created in one destination directory. Links are
+// symlink entries; Copies are directories sm materialized in copy mode. Both
+// are keyed by skill name and valued by the store skill path. They are
+// separate ledgers so each reconciles independently and neither mode disturbs
+// the other's entries. Copies is omitempty so state written by a symlink-only
+// setup stays small.
 type Target struct {
 	Links  map[string]string `json:"links"`
 	Copies map[string]string `json:"copies,omitempty"`
-	// Mapped marks a target that `sm map` created (a profile subset projected
-	// into a caller-named folder, never a configured agent). It is omitempty so
-	// state written by sync/copy-only setups stays byte-identical, and it is
-	// what exempts a map target from clean --orphans.
-	Mapped bool `json:"mapped,omitempty"`
 }
 
-// State is the central record, keyed by absolute agent directory.
+// State is one config's ledger, keyed by absolute destination directory.
+// Config is the config file the ledger belongs to, recorded so a person
+// reading the state directory can tell the ledgers apart.
 type State struct {
 	Version   int               `json:"version"`
+	Config    string            `json:"config,omitempty"`
 	Targets   map[string]Target `json:"targets"`
 	UpdatedAt time.Time         `json:"updated_at"`
 }
 
-// DefaultPath returns $XDG_DATA_HOME/skills-mapper/state.json. It lives here
-// rather than in sm's command line because ms must find the same file to take
-// its lock. The data home is resolved by pathutil.DataHome, like the store's.
-func DefaultPath() (string, error) {
-	dataHome, err := pathutil.DataHome()
+// Dir returns $XDG_STATE_HOME/skills-mapper (default
+// ~/.local/state/skills-mapper), where every ledger, the shared lock and ms's
+// ingest log live. It is here rather than in sm's command line because ms
+// must find the same lock.
+func Dir() (string, error) {
+	stateHome, err := pathutil.StateHome()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dataHome, stateDirName, stateFileName), nil
+	return filepath.Join(stateHome, stateDirName), nil
+}
+
+// PathFor returns the ledger for the config file at configPath:
+// <Dir>/<config stem>-<hash>.state.json, where hash is taken from the config's
+// absolute, symlink-resolved path. Each config therefore owns its own ledger,
+// and a run with one config never acts on entries another config created. A
+// config moved to a new path gets a new, empty ledger.
+func PathFor(configPath string) (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	absolute, err := pathutil.Abs(configPath)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := pathutil.ResolveExisting(absolute)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(resolved))
+	stem := strings.TrimSuffix(filepath.Base(resolved), filepath.Ext(resolved))
+	return filepath.Join(dir, stem+"-"+hex.EncodeToString(sum[:ledgerHashBytes])+ledgerSuffix), nil
+}
+
+// LockPath returns the path to pass to Lock for the lock every sm run that
+// changes anything, and every ms run, takes: one lock for all configs, so two
+// configs that share a destination or a store never interleave.
+func LockPath() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, lockName), nil
 }
 
 // Load reads the state file. A missing file yields an empty usable State so

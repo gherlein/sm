@@ -8,9 +8,11 @@ import (
 	"io"
 	"io/fs"
 	"sort"
+	"strings"
 
-	"github.com/gherlein/sm/internal/agents"
 	"github.com/gherlein/sm/internal/carried"
+	"github.com/gherlein/sm/internal/config"
+	"github.com/gherlein/sm/internal/legacy"
 	"github.com/gherlein/sm/internal/pathutil"
 	"github.com/gherlein/sm/internal/state"
 	"github.com/gherlein/sm/skill"
@@ -39,46 +41,44 @@ type command struct {
 	run         func(commandContext) int
 }
 
+// configFlagUsage is the --config help shared by every verb that reads a config.
+const configFlagUsage = "config to use: a name (<config dir>/NAME.json) or a path to a .json file (default: config.json)"
+
 // commands is the subcommand registry; new verbs register here.
 var commands = map[string]command{
 	"sync": {
-		summary:     "link every store skill into each agent directory",
-		flagSummary: "[--dry-run] [--copy] [--store DIR] [--agent-home DIR] [--allow-empty]",
+		summary:     "place the config's skills in each of its dests",
+		flagSummary: "[--config NAME|PATH] [--dry-run] [--allow-empty]",
 		run:         runSync,
 	},
-	"map": {
-		summary:     "link a profile's skills from the store into a target folder",
-		flagSummary: "[--profile NAME | --from PATH] [--copy] [--dry-run] [--store DIR] <target-dir> [skill ...]",
-		run:         runMap,
-	},
-	"unmap": {
-		summary:     "remove sm map's links and copies from a folder and forget it",
-		flagSummary: "<target-dir>",
-		run:         runUnmap,
-	},
 	"init": {
-		summary:     "write a starter agents.toml",
-		flagSummary: "(no flags)",
+		summary:     "write a starter config",
+		flagSummary: "[--config NAME|PATH]",
 		run:         runInit,
 	},
 	"status": {
 		summary:     "report linked, missing, unmanaged and dangling skills",
-		flagSummary: "[--store DIR] [--agent-home DIR]",
+		flagSummary: "[--config NAME|PATH]",
 		run:         runStatus,
 	},
 	"clean": {
-		summary:     "remove every sm-created link and copy",
-		flagSummary: "[--agent NAME] [--agent-home DIR] [--orphans]",
+		summary:     "remove every link and copy the config's ledger records",
+		flagSummary: "[--config NAME|PATH] [--dest NAME] [--orphans]",
 		run:         runClean,
 	},
 	"probe": {
-		summary:     "detect installed agents and add them to agents.toml",
-		flagSummary: "[--yes] [--dry-run]",
+		summary:     "detect installed agents and add them to the config's dests",
+		flagSummary: "[--config NAME|PATH] [--yes] [--dry-run]",
 		run:         runProbe,
+	},
+	"migrate": {
+		summary:     "convert an earlier release's agents.toml, profiles and state",
+		flagSummary: "[--dry-run]",
+		run:         runMigrate,
 	},
 	"install-skill": {
 		summary:     "install the carried skill into the store",
-		flagSummary: "[-f|--force]",
+		flagSummary: "[--dir DIR] [-f|--force]",
 		run:         runInstallSkill,
 	},
 	"print-skill": {
@@ -201,48 +201,87 @@ func usageLine(flags *flag.FlagSet) string {
 	return fmt.Sprintf("usage: sm %s [flags]", flags.Name())
 }
 
-// loadFailure formats an agents.toml load error. The init hint is only true
-// when the file is absent: 'sm init' refuses to overwrite an existing file.
-func loadFailure(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Sprintf("sm: %v (run 'sm init' to create one)\n", err)
+// loadConfig resolves the --config value and loads that config, reporting any
+// failure on stderr. A missing default config next to an earlier release's
+// agents.toml points at 'sm migrate': running 'sm init' there would start an
+// empty ledger and leave every existing link unmanaged.
+func loadConfig(ctx commandContext, configFlag string) (config.Config, bool) {
+	configPath, err := config.Resolve(configFlag)
+	if err != nil {
+		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
+		return config.Config{}, false
 	}
-	return fmt.Sprintf("sm: %v\n", err)
+	cfg, err := config.Load(configPath)
+	if err == nil {
+		return cfg, true
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
+		return config.Config{}, false
+	}
+	if hint := migrateHint(configPath); hint != "" {
+		fmt.Fprintf(ctx.stderr, "sm: %s\n", hint)
+		return config.Config{}, false
+	}
+	initCommand := "sm init"
+	if configFlag != "" {
+		initCommand += " --config " + configFlag
+	}
+	fmt.Fprintf(ctx.stderr, "sm: %v (run '%s' or 'sm probe' to create it)\n", err, initCommand)
+	return config.Config{}, false
+}
+
+// migrateHint returns the message telling the user to run 'sm migrate', when
+// configPath is the default config and an earlier release's agents.toml
+// exists; otherwise "".
+func migrateHint(configPath string) string {
+	defaultPath, err := config.DefaultPath()
+	if err != nil || configPath != defaultPath {
+		return ""
+	}
+	legacyPath, err := legacy.ConfigPath()
+	if err != nil {
+		return ""
+	}
+	present, err := legacy.Exists(legacyPath)
+	if err != nil || !present {
+		return ""
+	}
+	return fmt.Sprintf("%s does not exist, but %s from an earlier release does; run 'sm migrate' to convert it", configPath, legacyPath)
+}
+
+// noSourcesMessage says that none of a config's default source folders
+// exists, and how to fix it.
+func noSourcesMessage(cfg config.Config) string {
+	return fmt.Sprintf("no source folder exists (looked in %s); create %s, or add \"sources\" to %s",
+		strings.Join(cfg.Sources, ", "), cfg.Sources[0], cfg.Path)
+}
+
+// noDestsMessage is the whole sync or clean output when the config has no
+// dests; a bare "sync:" would read as a silent no-op instead of a gap.
+func noDestsMessage(configPath string) string {
+	return "no dests in " + configPath + " (run 'sm probe' or edit it)"
 }
 
 func runSync(ctx commandContext) int {
 	flags := flag.NewFlagSet("sync", flag.ContinueOnError)
+	configFlag := flags.String("config", "", configFlagUsage)
 	dryRun := flags.Bool("dry-run", false, "report changes without making them")
-	copyMode := flags.Bool("copy", false, "materialize real copied directories instead of symlinks (for sandboxed/container homes)")
-	storeFlag := flags.String("store", "", storeFlagUsage)
-	agentHomeFlag := flags.String("agent-home", "", "re-root every agent's skills dir from $HOME into this directory")
-	allowEmpty := flags.Bool("allow-empty", false, "let a store with no skills remove every entry sm recorded (refused by default)")
+	allowEmpty := flags.Bool("allow-empty", false, "let sources with no skills remove every entry sm recorded (refused by default)")
 	if code, done := parseFlags(flags, ctx); done {
 		return code
 	}
-
-	configPath, err := agents.DefaultConfigPath()
-	if err != nil {
-		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
+	resolved, ok := resolvePaths(ctx, *configFlag)
+	if !ok {
 		return exitError
 	}
-	cfg, err := agents.Load(configPath)
-	if err != nil {
-		fmt.Fprint(ctx.stderr, loadFailure(err))
+	// With none of the default folders present there is nothing to place;
+	// carrying on would only reconcile toward an empty set.
+	if len(resolved.cfg.Agents) > 0 && resolved.cfg.DefaultSources && len(resolved.storeDirs) == 0 {
+		fmt.Fprintf(ctx.stderr, "sm: %s; no changes made\n", noSourcesMessage(resolved.cfg))
 		return exitError
 	}
-	storeDirs, err := resolveStores(cfg, *storeFlag)
-	if err != nil {
-		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
-		return exitError
-	}
-	statePath, err := state.DefaultPath()
-	if err != nil {
-		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
-		return exitError
-	}
-
-	cfg, warnings, err := applyOverrides(storeDirs, cfg, *agentHomeFlag)
+	cfg, warnings, err := applyOverrides(resolved.storeDirs, resolved.cfg)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
@@ -252,13 +291,13 @@ func runSync(ctx commandContext) int {
 	}
 
 	if !*dryRun {
-		if err := tightenStateDir(statePath); err != nil {
+		if err := tightenStateDir(resolved.statePath); err != nil {
 			fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 			return exitError
 		}
 	}
-	options := syncOptions{CopyMode: *copyMode, DryRun: *dryRun, Verbose: ctx.verbose, AllowEmpty: *allowEmpty}
-	summary, err := doSync(cfg, storeDirs, statePath, options, ctx.stderr)
+	options := syncOptions{DryRun: *dryRun, Verbose: ctx.verbose, AllowEmpty: *allowEmpty}
+	summary, err := doSync(cfg, resolved.storeDirs, resolved.statePath, resolved.lockPath, options, ctx.stderr)
 	// A run whose only failures were isolated per-skill copy errors still
 	// returns its summary, so what did happen is reported before the errors.
 	if summary != "" {
@@ -273,55 +312,63 @@ func runSync(ctx commandContext) int {
 	return exitOK
 }
 
-// resolvedPaths bundles the defaults the read/remove commands share with sync.
+// resolvedPaths bundles what every config-reading command needs: the loaded
+// config, its symlink-resolved source folders, its ledger and the shared lock.
 type resolvedPaths struct {
-	cfg       agents.Config
+	cfg       config.Config
 	storeDirs []string
 	statePath string
+	lockPath  string
 }
 
-// resolvePaths loads the agent config and resolves the stores (honoring a
-// --store override, empty when not given) and the state location, reporting
-// any failure on stderr.
-func resolvePaths(ctx commandContext, storeFlag string) (resolvedPaths, bool) {
-	configPath, err := agents.DefaultConfigPath()
+// resolvePaths loads the config named by configFlag and resolves its sources,
+// its ledger and the lock, reporting any failure on stderr.
+func resolvePaths(ctx commandContext, configFlag string) (resolvedPaths, bool) {
+	cfg, ok := loadConfig(ctx, configFlag)
+	if !ok {
+		return resolvedPaths{}, false
+	}
+	for _, duplicate := range cfg.DuplicateSkills {
+		fmt.Fprintf(ctx.stderr, "sm: warning: %s lists skill %s more than once\n", cfg.Path, duplicate)
+	}
+	storeDirs, err := resolveStores(cfg)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return resolvedPaths{}, false
 	}
-	cfg, err := agents.Load(configPath)
-	if err != nil {
-		fmt.Fprint(ctx.stderr, loadFailure(err))
-		return resolvedPaths{}, false
-	}
-	storeDirs, err := resolveStores(cfg, storeFlag)
+	statePath, err := state.PathFor(cfg.Path)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return resolvedPaths{}, false
 	}
-	statePath, err := state.DefaultPath()
+	lockPath, err := state.LockPath()
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return resolvedPaths{}, false
 	}
-	return resolvedPaths{cfg: cfg, storeDirs: storeDirs, statePath: statePath}, true
+	return resolvedPaths{cfg: cfg, storeDirs: storeDirs, statePath: statePath, lockPath: lockPath}, true
 }
 
 func runInit(ctx commandContext) int {
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
+	configFlag := flags.String("config", "", configFlagUsage)
 	if code, done := parseFlags(flags, ctx); done {
 		return code
 	}
-	configPath, err := agents.DefaultConfigPath()
+	configPath, err := config.Resolve(*configFlag)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
 	}
-	if err := agents.WriteStarter(configPath); err != nil {
+	if hint := migrateHint(configPath); hint != "" {
+		fmt.Fprintf(ctx.stderr, "sm: init refused: %s\n", hint)
+		return exitError
+	}
+	if err := config.Create(configPath, config.File{}); err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: init failed: %v\n", err)
 		return exitError
 	}
-	fmt.Fprintf(ctx.stdout, "wrote starter config to %s\n", configPath)
+	fmt.Fprintf(ctx.stdout, "wrote starter config to %s; add dests with 'sm probe' or by editing it\n", configPath)
 	return exitOK
 }
 

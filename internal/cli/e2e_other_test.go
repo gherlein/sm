@@ -8,159 +8,50 @@ import (
 	"testing"
 )
 
-func TestSyncStoreOverride(t *testing.T) {
-	fixture, agentDir := singleAgentEnv(t)
-	addSkills(t, fixture.storeDir, "default-one", "default-two")
-	altStore := filepath.Join(fixture.root, "alt-store")
-	addSkills(t, altStore, "alt-one")
-
-	r := mustRun(t, "sync", "--store", altStore)
-	if r.stdout != "sync: claude-code +1 -0\n" {
-		t.Fatalf("summary mismatch\n%s", r)
-	}
-	assertAgentLinks(t, agentDir, altStore, "alt-one")
-	assertStateLinks(t, fixture, agentDir, expectedLinks(altStore, "alt-one"))
-
-	t.Run("tilde expands against HOME", func(t *testing.T) {
-		tildeStore := filepath.Join(fixture.home, "tilde-store")
-		addSkills(t, tildeStore, "tilde-one")
-		mustRun(t, "sync", "--store", "~/tilde-store")
-		assertAgentLinks(t, agentDir, tildeStore, "tilde-one")
-	})
-
-	t.Run("flag=value form", func(t *testing.T) {
-		mustRun(t, "sync", "--store="+altStore)
-		assertAgentLinks(t, agentDir, altStore, "alt-one")
-	})
-}
-
-func TestSyncAgentHomeOverride(t *testing.T) {
-	fixture := newEnv(t)
-	writeAgents(t, fixture, map[string]string{
-		"claude-code": "~/.claude/skills",
-		"custom":      "$HOME/.config/custom/skills",
-	})
+// A profile config placing skills under another home keeps its own ledger:
+// syncing or cleaning it never touches the default config's dests, and the
+// default config never resurrects or removes the profile's entries.
+func TestProfileConfigIsTrackedIndependently(t *testing.T) {
+	fixture, defaultDir := singleAgentEnv(t)
 	addSkills(t, fixture.storeDir, "alpha", "beta")
-	altHome := filepath.Join(fixture.root, "alt-home")
-	mkdir(t, altHome)
-
-	r := mustRun(t, "sync", "--agent-home", altHome)
-	if r.stdout != "sync: claude-code +2 -0   custom +2 -0\n" {
-		t.Fatalf("summary mismatch\n%s", r)
-	}
-	claudeDir := filepath.Join(altHome, ".claude", "skills")
-	customDir := filepath.Join(altHome, ".config", "custom", "skills")
-	assertAgentLinks(t, claudeDir, fixture.storeDir, "alpha", "beta")
-	assertAgentLinks(t, customDir, fixture.storeDir, "alpha", "beta")
-	assertAbsent(t, filepath.Join(fixture.home, ".claude"))
-	assertAbsent(t, filepath.Join(fixture.home, ".config", "custom"))
-	assertStateLinks(t, fixture, claudeDir, expectedLinks(fixture.storeDir, "alpha", "beta"))
-	assertStateLinks(t, fixture, customDir, expectedLinks(fixture.storeDir, "alpha", "beta"))
-	if _, present := readState(t, fixture).Targets[filepath.Join(fixture.home, ".claude", "skills")]; present {
-		t.Fatal("state must not record the real-home dir for a re-rooted run")
-	}
-
-	t.Run("dry-run writes nothing under the alternate home", func(t *testing.T) {
-		freshHome := filepath.Join(fixture.root, "fresh-home")
-		mkdir(t, freshHome)
-		r := mustRun(t, "sync", "--dry-run", "--agent-home", freshHome)
-		if r.stdout != "sync: claude-code +2 -0   custom +2 -0\n" {
-			t.Fatalf("summary mismatch\n%s", r)
-		}
-		assertNames(t, freshHome)
-	})
-
-	t.Run("nonexistent alternate home is created or reported, never links elsewhere", func(t *testing.T) {
-		newHome := filepath.Join(fixture.root, "not-yet")
-		r := run("sync", "--agent-home", newHome)
-		if r.code == exitOK {
-			assertAgentLinks(t, filepath.Join(newHome, ".claude", "skills"), fixture.storeDir, "alpha", "beta")
-		}
-		assertAbsent(t, filepath.Join(fixture.home, ".claude"))
-	})
-}
-
-func TestSyncAgentHomeRejectsAgentOutsideHome(t *testing.T) {
-	fixture := newEnv(t)
-	outside := filepath.Join(fixture.root, "outside", "skills")
-	writeAgents(t, fixture, map[string]string{
-		"inside":  "~/.claude/skills",
-		"outside": outside,
-	})
-	addSkill(t, fixture.storeDir, "alpha")
-	altHome := filepath.Join(fixture.root, "alt-home")
-	mkdir(t, altHome)
-
-	r := run("sync", "--agent-home", altHome)
-	if r.code == exitOK {
-		t.Fatalf("expected non-zero exit for agent outside HOME\n%s", r)
-	}
-	if r.stderr == "" {
-		t.Fatalf("expected error on stderr\n%s", r)
-	}
-	assertAbsent(t, outside)
-	assertAbsent(t, filepath.Join(fixture.home, ".claude"))
-	assertNames(t, altHome)
-
-	t.Run("without the flag the outside agent syncs fine", func(t *testing.T) {
-		mustRun(t, "sync")
-		assertAgentLinks(t, outside, fixture.storeDir, "alpha")
-	})
-
-	t.Run("status and clean also reject it", func(t *testing.T) {
-		if r := run("status", "--agent-home", altHome); r.code == exitOK {
-			t.Fatalf("status should fail\n%s", r)
-		}
-		if r := run("clean", "--agent-home", altHome); r.code == exitOK {
-			t.Fatalf("clean should fail\n%s", r)
-		}
-		assertLink(t, filepath.Join(outside, "alpha"), filepath.Join(fixture.storeDir, "alpha"))
-	})
-}
-
-func TestSyncStoreAndAgentHomeTogether(t *testing.T) {
-	fixture, _ := singleAgentEnv(t)
-	addSkills(t, fixture.storeDir, "default-one")
 	altStore := filepath.Join(fixture.root, "alt-store")
 	addSkills(t, altStore, "alt-one", "alt-two")
-	altHome := filepath.Join(fixture.root, "alt-home")
-	mkdir(t, altHome)
+	altDir := filepath.Join(fixture.root, "alt-home", ".claude", "skills")
+	profile := filepath.Join(fixture.root, "worker.json")
+	writeFile(t, profile, configJSON(map[string]string{"claude-code": altDir}, []string{altStore}, nil))
 
-	r := mustRun(t, "sync", "--store", altStore, "--agent-home", altHome)
+	mustRun(t, "sync")
+	r := mustRun(t, "sync", "--config", profile)
 	if r.stdout != "sync: claude-code +2 -0\n" {
 		t.Fatalf("summary mismatch\n%s", r)
 	}
-	altAgentDir := filepath.Join(altHome, ".claude", "skills")
-	assertAgentLinks(t, altAgentDir, altStore, "alt-one", "alt-two")
-	assertAbsent(t, filepath.Join(fixture.home, ".claude"))
-	assertStateLinks(t, fixture, altAgentDir, expectedLinks(altStore, "alt-one", "alt-two"))
-}
-
-func TestIndependentTrackingAndCleanAgentHome(t *testing.T) {
-	fixture, defaultDir := singleAgentEnv(t)
-	addSkills(t, fixture.storeDir, "alpha", "beta")
-	altHome := filepath.Join(fixture.root, "alt-home")
-	mkdir(t, altHome)
-	altDir := filepath.Join(altHome, ".claude", "skills")
-
-	mustRun(t, "sync")
-	mustRun(t, "sync", "--agent-home", altHome)
 	assertAgentLinks(t, defaultDir, fixture.storeDir, "alpha", "beta")
-	assertAgentLinks(t, altDir, fixture.storeDir, "alpha", "beta")
+	assertAgentLinks(t, altDir, altStore, "alt-one", "alt-two")
+	if _, present := readState(t, fixture).Targets[altDir]; present {
+		t.Fatal("the default ledger recorded the profile's dest")
+	}
 
-	r := mustRun(t, "clean", "--agent-home", altHome)
+	t.Run("dry run writes nothing", func(t *testing.T) {
+		freshDir := filepath.Join(fixture.root, "fresh", "skills")
+		freshProfile := filepath.Join(fixture.root, "fresh.json")
+		writeFile(t, freshProfile, configJSON(map[string]string{"claude-code": freshDir}, []string{altStore}, nil))
+		r := mustRun(t, "sync", "--dry-run", "--config", freshProfile)
+		if r.stdout != "sync: claude-code +2 -0\n" {
+			t.Fatalf("summary mismatch\n%s", r)
+		}
+		assertAbsent(t, freshDir)
+	})
+
+	r = mustRun(t, "clean", "--config", profile)
 	if r.stdout != "clean: claude-code -2\n" {
 		t.Fatalf("summary mismatch\n%s", r)
 	}
 	assertNames(t, altDir)
 	assertAgentLinks(t, defaultDir, fixture.storeDir, "alpha", "beta")
-	assertStateLinks(t, fixture, altDir, nil)
 	assertStateLinks(t, fixture, defaultDir, expectedLinks(fixture.storeDir, "alpha", "beta"))
 
-	t.Run("a further plain sync does not resurrect alt home", func(t *testing.T) {
-		mustRun(t, "sync")
-		assertNames(t, altDir)
-	})
+	mustRun(t, "sync")
+	assertNames(t, altDir)
 }
 
 func TestStatus(t *testing.T) {
@@ -258,12 +149,14 @@ func TestStatus(t *testing.T) {
 		}
 	})
 
-	t.Run("--store override", func(t *testing.T) {
-		fixture, _ := singleAgentEnv(t)
+	t.Run("--config with other sources", func(t *testing.T) {
+		fixture, agentDir := singleAgentEnv(t)
 		addSkills(t, fixture.storeDir, "one")
 		altStore := filepath.Join(fixture.root, "alt-store")
 		addSkills(t, altStore, "x", "y", "z")
-		r := mustRun(t, "status", "--store", altStore)
+		profile := filepath.Join(fixture.root, "alt.json")
+		writeFile(t, profile, configJSON(map[string]string{"claude-code": agentDir}, []string{altStore}, nil))
+		r := mustRun(t, "status", "--config", profile)
 		storeCount, perAgent := parseStatus(t, r.stdout)
 		if storeCount != 3 {
 			t.Fatalf("store count %d\n%s", storeCount, r)
@@ -276,32 +169,6 @@ func TestStatus(t *testing.T) {
 		}
 	})
 
-	t.Run("--agent-home override", func(t *testing.T) {
-		fixture, _ := singleAgentEnv(t)
-		addSkills(t, fixture.storeDir, "alpha", "beta")
-		altHome := filepath.Join(fixture.root, "alt-home")
-		mkdir(t, altHome)
-		altDir := filepath.Join(altHome, ".claude", "skills")
-
-		before := parseCounts(t, mustRun(t, "status", "--agent-home", altHome))
-		if before != (statusCounts{missing: 2}) {
-			t.Fatalf("pre-sync alt counts: %+v", before)
-		}
-		mustRun(t, "sync", "--agent-home", altHome)
-
-		snapshotBefore := snapshot(t, fixture.root)
-		r := mustRun(t, "status", "--agent-home", altHome)
-		if got := parseCounts(t, r); got != (statusCounts{owned: 2}) {
-			t.Fatalf("alt counts: %+v\n%s", got, r)
-		}
-		if !strings.Contains(r.stdout, altDir) {
-			t.Fatalf("status should mention %s\n%s", altDir, r)
-		}
-		if got := parseCounts(t, mustRun(t, "status")); got != (statusCounts{missing: 2}) {
-			t.Fatalf("default home counts: %+v", got)
-		}
-		assertSnapshotsEqual(t, snapshotBefore, snapshot(t, fixture.root))
-	})
 }
 
 func parseCounts(t *testing.T, r result) statusCounts {
@@ -336,7 +203,7 @@ func TestClean(t *testing.T) {
 		}
 	})
 
-	t.Run("--agent scopes to one agent", func(t *testing.T) {
+	t.Run("--dest scopes to one dest", func(t *testing.T) {
 		fixture := newEnv(t)
 		claudeDir := filepath.Join(fixture.home, ".claude", "skills")
 		haxDir := filepath.Join(fixture.home, ".config", "hax", "skills")
@@ -344,7 +211,7 @@ func TestClean(t *testing.T) {
 		addSkills(t, fixture.storeDir, "alpha", "beta")
 		mustRun(t, "sync")
 
-		r := mustRun(t, "clean", "--agent", "hax")
+		r := mustRun(t, "clean", "--dest", "hax")
 		if r.stdout != "clean: hax -2\n" {
 			t.Fatalf("summary mismatch\n%s", r)
 		}
@@ -426,9 +293,9 @@ func TestProbe(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		linePattern := regexp.MustCompile(`(?m)^claude-code\s*=\s*"(~|` + regexp.QuoteMeta(fixture.home) + `)/\.claude/skills"$`)
-		if !linePattern.Match(content) {
-			t.Fatalf("agents.toml lacks the claude-code entry:\n%s", content)
+		destPattern := regexp.MustCompile(`"name": "claude-code",\s*"dir": "~/\.claude/skills"`)
+		if !destPattern.Match(content) {
+			t.Fatalf("config.json lacks the claude-code dest:\n%s", content)
 		}
 		for _, absent := range []string{"copilot", "hax", "pi", "oh-my-pi", "kit"} {
 			if strings.Contains(string(content), absent) {
@@ -456,7 +323,7 @@ func TestProbe(t *testing.T) {
 	t.Run("dry-run does not modify an existing config", func(t *testing.T) {
 		fixture := newEnv(t)
 		mkdir(t, filepath.Join(fixture.home, ".claude"))
-		original := "[agents]\nmine = \"~/.mine/skills\"\n"
+		original := configJSON(map[string]string{"mine": "~/.mine/skills"}, nil, nil)
 		writeFile(t, fixture.configPath, original)
 		mustRun(t, "probe", "--dry-run")
 		content, _ := os.ReadFile(fixture.configPath)
@@ -468,7 +335,7 @@ func TestProbe(t *testing.T) {
 	t.Run("adds only, never removes or rewrites existing entries", func(t *testing.T) {
 		fixture := newEnv(t)
 		mkdir(t, filepath.Join(fixture.home, ".claude"))
-		writeFile(t, fixture.configPath, "[agents]\nmine = \"~/.mine/skills\"\n")
+		writeFile(t, fixture.configPath, configJSON(map[string]string{"mine": "~/.mine/skills"}, nil, nil))
 		mustRun(t, "probe", "--yes")
 		content, _ := os.ReadFile(fixture.configPath)
 		if !strings.Contains(string(content), "mine") || !strings.Contains(string(content), "claude-code") {
@@ -496,7 +363,7 @@ func TestProbe(t *testing.T) {
 	t.Run("nothing detected writes no agents", func(t *testing.T) {
 		fixture := newEnv(t)
 		expectCode(t, run("probe", "--yes"), exitOK)
-		if content, err := os.ReadFile(fixture.configPath); err == nil && strings.Contains(string(content), "=") {
+		if content, err := os.ReadFile(fixture.configPath); err == nil && strings.Contains(string(content), `"name"`) {
 			t.Fatalf("no agent should be added:\n%s", content)
 		}
 	})
@@ -518,8 +385,8 @@ func TestProbe(t *testing.T) {
 		mkdir(t, filepath.Join(fixture.home, ".pi", "agent"))
 		mustRun(t, "probe", "--yes")
 		content, _ := os.ReadFile(fixture.configPath)
-		for _, want := range []string{"claude-code", "copilot", "pi "} {
-			if !strings.Contains(string(content), want) && !strings.Contains(string(content), strings.TrimSpace(want)+"=") {
+		for _, want := range []string{"claude-code", "copilot", "pi"} {
+			if !strings.Contains(string(content), `"name": "`+want+`"`) {
 				t.Errorf("missing %q in:\n%s", want, content)
 			}
 		}
@@ -566,7 +433,7 @@ func TestUsageAndErrors(t *testing.T) {
 	t.Run("usage lists every command", func(t *testing.T) {
 		newEnv(t)
 		r := run()
-		for _, command := range []string{"sync", "init", "status", "clean", "probe"} {
+		for _, command := range []string{"sync", "init", "status", "clean", "probe", "migrate"} {
 			if !strings.Contains(r.stderr, command) {
 				t.Errorf("usage lacks %q\n%s", command, r.stderr)
 			}
@@ -574,12 +441,18 @@ func TestUsageAndErrors(t *testing.T) {
 	})
 
 	malformedConfigs := map[string]string{
-		"garbage":          "this is [[ not toml ===",
-		"agents not a map": "agents = 5\n",
-		"value not string": "[agents]\nfoo = 7\n",
-		"unterminated":     "[agents]\nfoo = \"~/x\n",
-		"relative value":   "[agents]\nfoo = \"rel/skills\"\n",
-		"empty value":      "[agents]\nfoo = \"\"\n",
+		"garbage":          "this is [[ not json ===",
+		"old toml":         "[agents]\nfoo = \"~/x\"\n",
+		"dests not a list": `{"dests": 5}`,
+		"dir not string":   `{"dests": [{"dir": 7}]}`,
+		"unterminated":     `{"dests": [{"dir": "~/x`,
+		"relative dir":     `{"dests": [{"dir": "rel/skills"}]}`,
+		"empty dir":        `{"dests": [{"dir": ""}]}`,
+		"unknown key":      `{"dests": [], "agents": {}}`,
+		"duplicate name":   `{"dests": [{"name": "a", "dir": "~/x"}, {"name": "a", "dir": "~/y"}]}`,
+		"trailing content": `{"dests": []} {}`,
+		"relative source":  `{"sources": ["rel"], "dests": []}`,
+		"dest is home":     `{"dests": [{"dir": "~"}]}`,
 	}
 	for label, content := range malformedConfigs {
 		for _, command := range []string{"sync", "status", "clean"} {
@@ -637,8 +510,7 @@ func TestDoClean_OrphansRejectsAgentFlags(t *testing.T) {
 	addSkills(t, fixture.storeDir, "alpha")
 	mustRun(t, "sync")
 	for _, args := range [][]string{
-		{"clean", "--orphans", "--agent", "claude-code"},
-		{"clean", "--orphans", "--agent-home", fixture.home},
+		{"clean", "--orphans", "--dest", "claude-code"},
 	} {
 		r := run(args...)
 		expectCode(t, r, exitUsage)
@@ -659,7 +531,7 @@ func TestCleanOrphansEndToEnd(t *testing.T) {
 	writeAgents(t, fixture, map[string]string{"claude-code": "~/.claude/skills"})
 
 	status := mustRun(t, "status")
-	if !strings.Contains(status.stdout, "orphaned target: "+haxDir+" (1 entries)\n") {
+	if !strings.Contains(status.stdout, "orphaned target: "+haxDir+" (1 entries; remove with: sm clean --orphans)\n") {
 		t.Fatalf("status should list the orphaned target\n%s", status)
 	}
 	r := mustRun(t, "clean", "--orphans")
@@ -676,8 +548,8 @@ func TestCleanOrphansEndToEnd(t *testing.T) {
 	}
 }
 
-// An agent collapsed into another because both name one directory has no
-// records of its own; clean --agent must point the user at the owner.
+// A dest collapsed into another because both name one directory has no
+// records of its own; clean --dest must point the user at the owner.
 func TestCleanCollapsedAgentNamesOwner(t *testing.T) {
 	fixture := newEnv(t)
 	mkdir(t, filepath.Join(fixture.home, ".claude", "skills"))
@@ -688,12 +560,12 @@ func TestCleanCollapsedAgentNamesOwner(t *testing.T) {
 	addSkills(t, fixture.storeDir, "alpha")
 	mustRun(t, "sync")
 
-	r := run("clean", "--agent", "copycat")
+	r := run("clean", "--dest", "copycat")
 	expectCode(t, r, exitError)
-	if !strings.Contains(r.stderr, "agent copycat shares a directory with agent claude-code; use --agent claude-code") {
-		t.Fatalf("message should name the owning agent\n%s", r)
+	if !strings.Contains(r.stderr, "dest copycat shares a directory with dest claude-code; use --dest claude-code") {
+		t.Fatalf("message should name the owning dest\n%s", r)
 	}
-	if strings.Contains(r.stderr, "unknown agent") {
+	if strings.Contains(r.stderr, "unknown dest") {
 		t.Fatalf("collapsed agent reported as unknown\n%s", r)
 	}
 	assertAgentLinks(t, filepath.Join(fixture.home, ".claude", "skills"), fixture.storeDir, "alpha")

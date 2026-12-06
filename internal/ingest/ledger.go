@@ -40,14 +40,35 @@ type Ledger struct {
 	Records []Record `json:"records"`
 }
 
-// LedgerPath returns $XDG_DATA_HOME/skills-mapper/ingest-log.json, with the
-// data home resolved by pathutil.DataHome like the store and the state file.
+// LedgerPath returns $XDG_STATE_HOME/skills-mapper/ingest-log.json, beside
+// sm's ledgers: it is written by the tool, not by hand.
 func LedgerPath() (string, error) {
+	stateHome, err := pathutil.StateHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(stateHome, ledgerDirectory, ledgerFileName), nil
+}
+
+// LegacyLedgerPath returns $XDG_DATA_HOME/skills-mapper/ingest-log.json, where
+// releases before 0.4 kept the ledger.
+func LegacyLedgerPath() (string, error) {
 	dataHome, err := pathutil.DataHome()
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(dataHome, ledgerDirectory, ledgerFileName), nil
+}
+
+// LoadLedgerOrLegacy reads the ledger at path. When path does not exist yet it
+// reads the one at legacyPath instead, so the provenance history of an older
+// release carries over: the next Save writes it to path. The legacy file is
+// never changed.
+func LoadLedgerOrLegacy(path, legacyPath string) (Ledger, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return LoadLedger(legacyPath)
+	}
+	return LoadLedger(path)
 }
 
 // LoadLedger reads the ledger at path. A missing file is an empty ledger; a

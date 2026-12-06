@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 
 	"github.com/gherlein/sm/internal/agents"
+	"github.com/gherlein/sm/internal/config"
 	"github.com/gherlein/sm/internal/link"
+	"github.com/gherlein/sm/internal/mapsel"
 	"github.com/gherlein/sm/internal/state"
 	"github.com/gherlein/sm/internal/store"
 )
@@ -123,10 +125,11 @@ func classifyAgent(agent agents.Agent, storeNames, unusable map[string]bool, tar
 	return counts, nil
 }
 
-// doStatus is strictly read-only: it never creates, removes or saves. With
-// orphanScope it also lists state targets no configured agent maps; that is
-// only meaningful when the agent dirs are the configured ones, not re-rooted.
-func doStatus(cfg agents.Config, storeDirs []string, statePath string, orphanScope bool, out io.Writer) error {
+// doStatus is strictly read-only: it never creates, removes or saves. It
+// classifies the skills this config places (all of them, or the ones its
+// "skills" list names), then lists the ledger targets that are no longer
+// dests.
+func doStatus(cfg config.Config, storeDirs []string, statePath string, out io.Writer) error {
 	listing, perStore, err := store.EnumerateStores(storeDirs)
 	if err != nil {
 		return err
@@ -134,6 +137,18 @@ func doStatus(cfg agents.Config, storeDirs []string, statePath string, orphanSco
 	storeNames := make(map[string]bool, len(listing.Skills))
 	for _, skill := range listing.Skills {
 		storeNames[skill.Name] = true
+	}
+	if cfg.Skills != nil {
+		if _, err := mapsel.Select(listing, cfg.Skills); err != nil {
+			fmt.Fprintf(out, "warning: %s: %v; sync will refuse to run\n", cfg.Path, err)
+		}
+		wanted := make(map[string]bool, len(cfg.Skills))
+		for _, name := range cfg.Skills {
+			if storeNames[name] {
+				wanted[name] = true
+			}
+		}
+		storeNames = wanted
 	}
 	unusable := make(map[string]bool, len(listing.Unusable))
 	for _, name := range listing.Unusable {
@@ -144,11 +159,18 @@ func doStatus(cfg agents.Config, storeDirs []string, statePath string, orphanSco
 		return err
 	}
 
+	fmt.Fprintf(out, "config: %s\n", cfg.Path)
+	if len(perStore) == 0 {
+		fmt.Fprintln(out, "source: none (no source folder exists)")
+	}
 	for _, single := range perStore {
-		fmt.Fprintf(out, "store: %d skills (%s)\n", len(single.Listing.Skills), single.Dir)
+		fmt.Fprintf(out, "source: %d skills (%s)\n", len(single.Listing.Skills), single.Dir)
 		for _, warning := range single.Listing.Warnings {
 			fmt.Fprintf(out, "warning: %s\n", warning)
 		}
+	}
+	if cfg.Skills != nil {
+		fmt.Fprintf(out, "skills: %d listed in the config\n", len(cfg.Skills))
 	}
 	for _, agent := range cfg.Agents {
 		counts, err := classifyAgent(agent, storeNames, unusable, current.Targets[agent.Dir])
@@ -158,9 +180,6 @@ func doStatus(cfg agents.Config, storeDirs []string, statePath string, orphanSco
 		fmt.Fprintf(out, "%-14s owned=%d missing=%d unmanaged=%d dangling=%d  %s\n",
 			agent.Name, counts.owned, counts.missing, counts.unmanaged, counts.dangling, agent.Dir)
 	}
-	if !orphanScope {
-		return nil
-	}
 	unmapped, err := classifyUnmapped(cfg, current)
 	if err != nil {
 		return err
@@ -169,21 +188,13 @@ func doStatus(cfg agents.Config, storeDirs []string, statePath string, orphanSco
 		entries := len(current.Targets[target.dir].Links) + len(current.Targets[target.dir].Copies)
 		switch target.kind {
 		case aliasTarget:
-			fmt.Fprintf(out, "aliased target: %s (same directory as agent %s)\n", target.dir, target.agentName)
-		case provisionedTarget:
-			fmt.Fprintf(out, "provisioned target: %s (%d entries; clean with: sm clean --agent-home %s)\n", target.dir, entries, target.agentHome)
+			fmt.Fprintf(out, "aliased target: %s (same directory as dest %s)\n", target.dir, target.agentName)
 		case orphanTarget:
-			fmt.Fprintf(out, "orphaned target: %s (%d entries)\n", target.dir, entries)
-		case mappedTarget:
-			if mappedFolderGone(target.dir) {
-				fmt.Fprintf(out, "mapped target: %s (folder gone; drop the record with: sm clean --orphans)\n", target.dir)
-				continue
-			}
-			fmt.Fprintf(out, "mapped target: %s (%d entries; undo with: sm unmap %s)\n", target.dir, entries, target.dir)
+			fmt.Fprintf(out, "orphaned target: %s (%d entries; remove with: sm clean --orphans)\n", target.dir, entries)
 		case unclassifiableTarget:
 			fmt.Fprintf(out, "unclassifiable target: %s (%s)\n", target.dir, target.reason)
 		default:
-			return fmt.Errorf("state target %s: unknown classification %d", target.dir, target.kind)
+			return fmt.Errorf("ledger target %s: unknown classification %d", target.dir, target.kind)
 		}
 	}
 	return nil

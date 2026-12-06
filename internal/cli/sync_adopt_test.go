@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gherlein/sm/internal/agents"
+	"github.com/gherlein/sm/internal/config"
 	"github.com/gherlein/sm/internal/link"
 	"github.com/gherlein/sm/internal/state"
 )
@@ -19,13 +20,13 @@ const (
 
 // configFor returns a one-agent config for the fixture's agent "fake" spelled
 // as dir.
-func configFor(dir string) agents.Config {
-	return agents.Config{Agents: []agents.Agent{{Name: "fake", Dir: dir}}}
+func configFor(dir string) config.Config {
+	return config.Config{Agents: []agents.Agent{{Name: "fake", Dir: dir}}}
 }
 
-func syncOrFail(t *testing.T, cfg agents.Config, fixture homeFixture, options syncOptions, log *bytes.Buffer) string {
+func syncOrFail(t *testing.T, cfg config.Config, fixture homeFixture, options testOpts, log *bytes.Buffer) string {
 	t.Helper()
-	summary, err := doSync(cfg, []string{fixture.storeDir}, fixture.statePath, options, log)
+	summary, err := testSync(cfg, []string{fixture.storeDir}, fixture.statePath, options, log)
 	if err != nil {
 		t.Fatalf("doSync %+v: %v (log %q)", options, err, log.String())
 	}
@@ -48,10 +49,10 @@ func TestDoSync_AdoptsRecordsFromAliasedStateKey(t *testing.T) {
 	fixture := newHomeFixture(t, "alpha", "beta")
 	aliasDir := fixture.aliasOf(t)
 	var log bytes.Buffer
-	syncOrFail(t, configFor(fixture.agentDir), fixture, syncOptions{}, &log)
+	syncOrFail(t, configFor(fixture.agentDir), fixture, testOpts{}, &log)
 
 	log.Reset()
-	summary := syncOrFail(t, configFor(aliasDir), fixture, syncOptions{}, &log)
+	summary := syncOrFail(t, configFor(aliasDir), fixture, testOpts{}, &log)
 	if summary != "sync: fake +0 -0" {
 		t.Errorf("summary %q, want %q", summary, "sync: fake +0 -0")
 	}
@@ -79,7 +80,7 @@ func TestDoSync_AdoptsRecordsFromAliasedStateKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	log.Reset()
-	summary = syncOrFail(t, configFor(aliasDir), fixture, syncOptions{}, &log)
+	summary = syncOrFail(t, configFor(aliasDir), fixture, testOpts{}, &log)
 	if summary != "sync: fake +0 -1" {
 		t.Errorf("prune summary %q, want %q", summary, "sync: fake +0 -1")
 	}
@@ -95,7 +96,7 @@ func TestDoSync_CopyAdoptsRecordsFromAliasedStateKey(t *testing.T) {
 	fixture := newHomeFixture(t, "alpha", "beta")
 	aliasDir := fixture.aliasOf(t)
 	var log bytes.Buffer
-	copyMode := syncOptions{CopyMode: true}
+	copyMode := testOpts{CopyMode: true}
 	syncOrFail(t, configFor(fixture.agentDir), fixture, copyMode, &log)
 
 	log.Reset()
@@ -144,7 +145,7 @@ func TestDoSync_DoesNotAdoptRecordThatNoLongerVerifies(t *testing.T) {
 	fixture := newHomeFixture(t, "alpha", "beta")
 	aliasDir := fixture.aliasOf(t)
 	var log bytes.Buffer
-	syncOrFail(t, configFor(fixture.agentDir), fixture, syncOptions{}, &log)
+	syncOrFail(t, configFor(fixture.agentDir), fixture, testOpts{}, &log)
 	alphaPath := filepath.Join(fixture.agentDir, "alpha")
 	usersTarget := t.TempDir()
 	if err := os.Remove(alphaPath); err != nil {
@@ -155,7 +156,7 @@ func TestDoSync_DoesNotAdoptRecordThatNoLongerVerifies(t *testing.T) {
 	}
 
 	log.Reset()
-	summary := syncOrFail(t, configFor(aliasDir), fixture, syncOptions{}, &log)
+	summary := syncOrFail(t, configFor(aliasDir), fixture, testOpts{}, &log)
 	if summary != "sync: fake +0 -0" {
 		t.Errorf("summary %q, want %q", summary, "sync: fake +0 -0")
 	}
@@ -189,12 +190,12 @@ func TestDoSync_DryRunReportsAdoptionWithoutChangingState(t *testing.T) {
 	fixture := newHomeFixture(t, "alpha", "beta")
 	aliasDir := fixture.aliasOf(t)
 	var log bytes.Buffer
-	syncOrFail(t, configFor(fixture.agentDir), fixture, syncOptions{}, &log)
+	syncOrFail(t, configFor(fixture.agentDir), fixture, testOpts{}, &log)
 	stateBefore := readStateFile(t, fixture.statePath)
 	namesBefore := listNames(t, fixture.agentDir)
 
 	log.Reset()
-	summary := syncOrFail(t, configFor(aliasDir), fixture, syncOptions{DryRun: true}, &log)
+	summary := syncOrFail(t, configFor(aliasDir), fixture, testOpts{DryRun: true}, &log)
 	if summary != "sync: fake +0 -0" {
 		t.Errorf("summary %q, want %q", summary, "sync: fake +0 -0")
 	}
@@ -241,7 +242,7 @@ func TestDoSync_DoesNotAdoptFromDifferentDirectory(t *testing.T) {
 	}
 
 	var log bytes.Buffer
-	syncOrFail(t, configFor(fixture.agentDir), fixture, syncOptions{}, &log)
+	syncOrFail(t, configFor(fixture.agentDir), fixture, testOpts{}, &log)
 	if strings.Contains(log.String(), "adopt") {
 		t.Errorf("adopted from a different directory: %q", log.String())
 	}
@@ -282,7 +283,7 @@ func TestDoSync_AdoptionNeverOverridesOrDuplicatesARecord(t *testing.T) {
 	}
 
 	var log bytes.Buffer
-	syncOrFail(t, configFor(fixture.agentDir), fixture, syncOptions{}, &log)
+	syncOrFail(t, configFor(fixture.agentDir), fixture, testOpts{}, &log)
 	wantAdopted := "adopted 1 record(s) from " + firstAlias + " into " + fixture.agentDir
 	if !strings.Contains(log.String(), wantAdopted) {
 		t.Errorf("log lacks %q: %q", wantAdopted, log.String())
@@ -323,7 +324,7 @@ func TestDoSync_VerifiedAliasRecordReplacesStaleOwnerRecord(t *testing.T) {
 	}
 
 	var log bytes.Buffer
-	summary := syncOrFail(t, configFor(fixture.agentDir), fixture, syncOptions{}, &log)
+	summary := syncOrFail(t, configFor(fixture.agentDir), fixture, testOpts{}, &log)
 	if summary != "sync: fake +0 -0" {
 		t.Errorf("summary %q, want %q", summary, "sync: fake +0 -0")
 	}
@@ -346,7 +347,7 @@ func TestDoSync_VerifiedAliasRecordReplacesStaleOwnerRecord(t *testing.T) {
 	}
 
 	log.Reset()
-	syncOrFail(t, configFor(fixture.agentDir), fixture, syncOptions{}, &log)
+	syncOrFail(t, configFor(fixture.agentDir), fixture, testOpts{}, &log)
 	if log.Len() != 0 {
 		t.Errorf("second sync not quiet: %q", log.String())
 	}
@@ -358,11 +359,11 @@ func TestDoSync_EmptyStoreGuardCountsAdoptedRecords(t *testing.T) {
 	fixture := newHomeFixture(t, "alpha", "beta")
 	aliasDir := fixture.aliasOf(t)
 	var log bytes.Buffer
-	syncOrFail(t, configFor(fixture.agentDir), fixture, syncOptions{}, &log)
+	syncOrFail(t, configFor(fixture.agentDir), fixture, testOpts{}, &log)
 	emptyStore(t, fixture.syncFixture, "alpha", "beta")
 
-	for _, options := range []syncOptions{{DryRun: true}, {}} {
-		_, err := doSync(configFor(aliasDir), []string{fixture.storeDir}, fixture.statePath, options, &log)
+	for _, options := range []testOpts{{DryRun: true}, {}} {
+		_, err := testSync(configFor(aliasDir), []string{fixture.storeDir}, fixture.statePath, options, &log)
 		if err == nil || !strings.Contains(err.Error(), "--allow-empty") {
 			t.Fatalf("%+v: expected the empty-store refusal, got %v", options, err)
 		}
@@ -388,15 +389,15 @@ func TestDoSync_LinkModeRefusesWorldWritableAgentDir(t *testing.T) {
 	if err := os.Chmod(openDir, worldWritableDirMode); err != nil {
 		t.Fatal(err)
 	}
-	fixture.cfg = agents.Config{Agents: []agents.Agent{
+	fixture.cfg = config.Config{Agents: []agents.Agent{
 		{Name: "first", Dir: fixture.agentDir},
 		{Name: "second", Dir: openDir},
 	}}
 	var log bytes.Buffer
 
-	_, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log)
+	_, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log)
 	wantText := "refusing target dir " + openDir + ": world-writable (fix with: chmod o-w '" + openDir + "')"
-	wantHint := "sync stops at this agent: fix the directory, or remove agent second from agents.toml"
+	wantHint := "sync stops at this dest: fix the directory, or remove dest second from the config"
 	if err == nil || !strings.Contains(err.Error(), "agent second") || !strings.Contains(err.Error(), wantText) || !strings.Contains(err.Error(), wantHint) {
 		t.Fatalf("err = %v, want agent second refused with %q", err, wantText)
 	}
@@ -408,7 +409,7 @@ func TestDoSync_LinkModeRefusesWorldWritableAgentDir(t *testing.T) {
 		t.Error("first agent's progress was not persisted")
 	}
 
-	summary, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{DryRun: true}, &log)
+	summary, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{DryRun: true}, &log)
 	if err != nil {
 		t.Fatalf("dry run should not check the target dir: %v", err)
 	}

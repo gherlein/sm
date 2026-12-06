@@ -14,7 +14,7 @@ import (
 // whatever the link points at.
 func TestRun_RefusesSkillSwappedAfterDiscovery(t *testing.T) {
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	source := filepath.Join(t.TempDir(), "claude")
 	writeSourceSkill(t, source, "alpha", "from source")
 	destination := filepath.Join(t.TempDir(), "store")

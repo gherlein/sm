@@ -13,7 +13,7 @@ import (
 func TestDoSync_ReportsEachChangeWithoutVerbose(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"alpha", "beta"} {
@@ -25,7 +25,7 @@ func TestDoSync_ReportsEachChangeWithoutVerbose(t *testing.T) {
 
 	emptyStore(t, fixture, "beta")
 	log.Reset()
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if want := "fake: unlinked " + filepath.Join(fixture.agentDir, "beta") + "\n"; log.String() != want {
@@ -37,11 +37,11 @@ func TestDoSync_ReportsEachChangeWithoutVerbose(t *testing.T) {
 func TestDoSync_NoChangeReportsNothing(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	log.Reset()
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if log.Len() != 0 {
@@ -53,14 +53,14 @@ func TestDoSync_NoChangeReportsNothing(t *testing.T) {
 func TestDoSync_DryRunReportsWhatItWouldDo(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha", "beta")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	emptyStore(t, fixture, "beta")
 	writeSkill(t, fixture.storeDir, "gamma")
 
 	log.Reset()
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{DryRun: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{DryRun: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	want := "fake: would link " + filepath.Join(fixture.storeDir, "gamma") + " -> " + filepath.Join(fixture.agentDir, "gamma") + "\n" +
@@ -78,8 +78,8 @@ func TestDoSync_DryRunReportsWhatItWouldDo(t *testing.T) {
 func TestDoSync_CopyModeReportsCopiesNotRefreshes(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	options := syncOptions{CopyMode: true}
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, options, &log); err != nil {
+	options := testOpts{CopyMode: true}
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, options, &log); err != nil {
 		t.Fatal(err)
 	}
 	want := "fake: copied " + filepath.Join(fixture.storeDir, "alpha") + " to " + filepath.Join(fixture.agentDir, "alpha") + "\n"
@@ -88,7 +88,7 @@ func TestDoSync_CopyModeReportsCopiesNotRefreshes(t *testing.T) {
 	}
 
 	log.Reset()
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, options, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, options, &log); err != nil {
 		t.Fatal(err)
 	}
 	if log.Len() != 0 {
@@ -97,7 +97,7 @@ func TestDoSync_CopyModeReportsCopiesNotRefreshes(t *testing.T) {
 
 	log.Reset()
 	emptyStore(t, fixture, "alpha")
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true, DryRun: true, AllowEmpty: true}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{CopyMode: true, DryRun: true, AllowEmpty: true}, &log); err != nil {
 		t.Fatal(err)
 	}
 	if want := "fake: would remove copy " + filepath.Join(fixture.agentDir, "alpha") + "\n"; log.String() != want {
@@ -109,14 +109,14 @@ func TestDoSync_CopyModeReportsCopiesNotRefreshes(t *testing.T) {
 func TestDoSync_ReportsRelinkSourceFirst(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	movedStore := filepath.Join(filepath.Dir(fixture.storeDir), "moved-store")
 	writeSkill(t, movedStore, "alpha")
 
 	log.Reset()
-	if _, err := doSync(fixture.cfg, []string{movedStore}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{movedStore}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	want := "fake: relinked " + filepath.Join(movedStore, "alpha") + " -> " + filepath.Join(fixture.agentDir, "alpha") + "\n"

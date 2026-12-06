@@ -17,7 +17,7 @@ func TestRun_HelpFlagsExitZeroToStdout(t *testing.T) {
 			if r.stderr != "" {
 				t.Fatalf("help must not write stderr\n%s", r)
 			}
-			for _, want := range []string{"usage", "sync", "init", "status", "clean", "probe", "--allow-empty", "--orphans", "--dry-run", "--yes", "--agent-home"} {
+			for _, want := range []string{"usage", "sync", "init", "status", "clean", "probe", "--allow-empty", "--orphans", "--dry-run", "--yes", "--config", "--dest", "migrate", "--dir"} {
 				if !strings.Contains(r.stdout, want) {
 					t.Errorf("usage lacks %q\n%s", want, r)
 				}
@@ -159,13 +159,12 @@ func TestFlagParsersOnKnownInput(t *testing.T) {
 
 func TestSubcommandHelpExitsZero(t *testing.T) {
 	flagsByCommand := map[string][]string{
-		"sync":   {"dry-run", "copy", "store", "agent-home", "allow-empty"},
-		"map":    {"profile", "from", "copy", "dry-run", "store"},
-		"unmap":  {},
-		"init":   {},
-		"status": {"store", "agent-home"},
-		"clean":  {"agent", "agent-home", "orphans"},
-		"probe":  {"yes", "dry-run"},
+		"sync":    {"config", "dry-run", "allow-empty"},
+		"init":    {"config"},
+		"status":  {"config"},
+		"clean":   {"config", "dest", "orphans"},
+		"probe":   {"config", "yes", "dry-run"},
+		"migrate": {"dry-run"},
 	}
 	for command, wantFlags := range flagsByCommand {
 		for _, helpFlag := range []string{"-h", "--help"} {
@@ -187,12 +186,14 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 	}
 }
 
-func TestInit_HelpHeaderHasNoFlagsPlaceholder(t *testing.T) {
+// A command with no flags has no "[flags]" placeholder in its usage header;
+// print-skill is the one left, and init now takes --config.
+func TestInit_HelpHeaderNamesFlags(t *testing.T) {
 	newEnv(t)
 	r := run("init", "-h")
 	expectCode(t, r, exitOK)
-	if first := strings.SplitN(r.stdout, "\n", 2)[0]; first != "usage: sm init" {
-		t.Errorf("header = %q, want %q", first, "usage: sm init")
+	if first := strings.SplitN(r.stdout, "\n", 2)[0]; first != "usage: sm init [flags]" {
+		t.Errorf("header = %q, want %q", first, "usage: sm init [flags]")
 	}
 }
 
@@ -201,7 +202,7 @@ func TestInit_HelpHeaderHasNoFlagsPlaceholder(t *testing.T) {
 func TestUsageSummaryMatchesPrintedFlags(t *testing.T) {
 	top := run("-h")
 	expectCode(t, top, exitOK)
-	for _, command := range []string{"sync", "map", "unmap", "init", "status", "clean", "probe"} {
+	for _, command := range []string{"sync", "init", "status", "clean", "probe", "migrate"} {
 		t.Run(command, func(t *testing.T) {
 			newEnv(t)
 			r := run(command, "-h")
@@ -233,7 +234,7 @@ func TestUsageSummaryMatchesPrintedFlags(t *testing.T) {
 
 func TestSync_InvalidConfigDoesNotSuggestInit(t *testing.T) {
 	environment := newEnv(t)
-	writeFile(t, environment.configPath, "this is [[ not toml ===")
+	writeFile(t, environment.configPath, "this is [[ not json ===")
 	for _, command := range []string{"sync", "status", "clean"} {
 		r := run(command)
 		expectCode(t, r, exitError)
@@ -248,7 +249,7 @@ func TestSync_MissingConfigSuggestsInit(t *testing.T) {
 	for _, command := range []string{"sync", "status", "clean"} {
 		r := run(command)
 		expectCode(t, r, exitError)
-		if !strings.Contains(r.stderr, "run 'sm init' to create one") {
+		if !strings.Contains(r.stderr, "run 'sm init' or 'sm probe' to create it") {
 			t.Errorf("%s: missing config should suggest init\n%s", command, r)
 		}
 	}

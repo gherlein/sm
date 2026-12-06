@@ -2,13 +2,16 @@ package cli_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gherlein/sm/internal/cli"
+	"github.com/gherlein/sm/internal/state"
 )
 
 // Black-box regression suite for the 2026-10-20 review findings. Every test
@@ -31,8 +34,14 @@ type regressEnv struct {
 	home      string
 	configDir string
 	dataDir   string
+	stateDir  string
 	store     string
 	statePath string
+	// agents is the last body given to writeAgents, kept so setCopy can
+	// rewrite the config with every dest in copy mode.
+	agents  string
+	copy    bool
+	sources []string
 }
 
 func newRegressEnv(t *testing.T) *regressEnv {
@@ -46,26 +55,77 @@ func newRegressEnv(t *testing.T) *regressEnv {
 		home:      filepath.Join(root, "home"),
 		configDir: filepath.Join(root, "config"),
 		dataDir:   filepath.Join(root, "data"),
+		stateDir:  filepath.Join(root, "state"),
 	}
+	// The store is the legacy default source, $XDG_DATA_HOME/skills, which a
+	// config without "sources" still reads.
 	env.store = filepath.Join(env.dataDir, "skills")
-	env.statePath = filepath.Join(env.dataDir, "skills-mapper", "state.json")
 	regressMkdir(t, env.home)
 	regressMkdir(t, env.configDir)
 	regressMkdir(t, env.store)
 	t.Setenv("HOME", env.home)
 	t.Setenv("XDG_CONFIG_HOME", env.configDir)
 	t.Setenv("XDG_DATA_HOME", env.dataDir)
+	t.Setenv("XDG_STATE_HOME", env.stateDir)
+	t.Setenv("SM_DEFAULT_STORE_DIR", "")
+	if err := os.Unsetenv("SM_DEFAULT_STORE_DIR"); err != nil {
+		t.Fatal(err)
+	}
+	statePath, err := state.PathFor(env.agentsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.statePath = statePath
 	return env
 }
 
 func (env *regressEnv) agentsPath() string {
-	return filepath.Join(env.configDir, "skills-mapper", "agents.toml")
+	return filepath.Join(env.configDir, "skills-mapper", "config.json")
 }
 
+// regressAgentLine matches one `name = "dir"` line of the TOML-style agent
+// lists these tests were written with.
+var regressAgentLine = regexp.MustCompile(`^\s*([A-Za-z0-9_-]+)\s*=\s*"(.*)"\s*$`)
+
+// writeAgents writes config.json with one dest per `name = "dir"` line of
+// body (an "[agents]" header and comments are ignored), in copy mode when
+// setCopy asked for it.
 func (env *regressEnv) writeAgents(t *testing.T, body string) {
 	t.Helper()
-	regressMkdir(t, filepath.Dir(env.agentsPath()))
-	regressWrite(t, env.agentsPath(), body)
+	env.agents = body
+	type dest struct {
+		Name string `json:"name"`
+		Dir  string `json:"dir"`
+		Copy bool   `json:"copy,omitempty"`
+	}
+	file := struct {
+		Sources []string `json:"sources,omitempty"`
+		Dests   []dest   `json:"dests"`
+	}{Sources: env.sources, Dests: []dest{}}
+	for _, line := range strings.Split(body, "\n") {
+		if match := regressAgentLine.FindStringSubmatch(line); match != nil {
+			file.Dests = append(file.Dests, dest{Name: match[1], Dir: match[2], Copy: env.copy})
+		}
+	}
+	content, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	regressWrite(t, env.agentsPath(), string(content)+"\n")
+}
+
+// setSources rewrites the config to read only the given source folders.
+func (env *regressEnv) setSources(t *testing.T, sources ...string) {
+	t.Helper()
+	env.sources = sources
+	env.writeAgents(t, env.agents)
+}
+
+// setCopy rewrites the config with every dest in copy mode (or back).
+func (env *regressEnv) setCopy(t *testing.T, copyMode bool) {
+	t.Helper()
+	env.copy = copyMode
+	env.writeAgents(t, env.agents)
 }
 
 // agentDir is the absolute skills directory for an agent configured as
@@ -248,7 +308,8 @@ func TestRegressUserReplacedSymlinkSurvivesSync(t *testing.T) {
 	regressContains(t, "second sync stderr", stderr, "warning")
 }
 
-// R4: changing --store repoints the existing link and status follows it.
+// R4: changing the config's sources repoints the existing link and status
+// follows it.
 func TestRegressStoreChangeRepoints(t *testing.T) {
 	env := newRegressEnv(t)
 	env.writeAgents(t, "[agents]\none = \"~/.one/skills\"\n")
@@ -258,13 +319,15 @@ func TestRegressStoreChangeRepoints(t *testing.T) {
 	regressSkill(t, filepath.Join(storeB, "alpha"), "alpha")
 	link := filepath.Join(env.agentDir("one"), "alpha")
 
-	code, stdout, stderr := regressRun(t, "sync", "--store", storeA)
+	env.setSources(t, storeA)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync A", code, regressExitOK, stdout, stderr)
 	if got := regressReadlink(t, link); got != filepath.Join(storeA, "alpha") {
 		t.Fatalf("after sync A link = %q", got)
 	}
 
-	code, stdout, stderr = regressRun(t, "sync", "--store", storeB)
+	env.setSources(t, storeB)
+	code, stdout, stderr = regressRun(t, "sync")
 	regressExpectCode(t, "sync B", code, regressExitOK, stdout, stderr)
 	if got := regressReadlink(t, link); got != filepath.Join(storeB, "alpha") {
 		t.Fatalf("after sync B link = %q, want into %s", got, storeB)
@@ -274,7 +337,8 @@ func TestRegressStoreChangeRepoints(t *testing.T) {
 	if err := os.Rename(storeA, filepath.Join(env.root, "storeA-gone")); err != nil {
 		t.Fatalf("remove store A: %v", err)
 	}
-	code, stdout, stderr = regressRun(t, "status", "--store", storeB)
+	env.setSources(t, storeB)
+	code, stdout, stderr = regressRun(t, "status")
 	regressExpectCode(t, "status B", code, regressExitOK, stdout, stderr)
 	regressContains(t, "status B", stdout, "owned=1")
 	regressContains(t, "status B", stdout, "dangling=0")
@@ -287,12 +351,14 @@ func TestRegressStatusBrokenLinkNotOwned(t *testing.T) {
 	storeA := filepath.Join(env.root, "storeA")
 	regressSkill(t, filepath.Join(storeA, "alpha"), "alpha")
 	regressSkill(t, filepath.Join(storeA, "beta"), "beta")
-	code, stdout, stderr := regressRun(t, "sync", "--store", storeA)
+	env.setSources(t, storeA)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync A", code, regressExitOK, stdout, stderr)
 	if err := os.Rename(filepath.Join(storeA, "beta"), filepath.Join(env.root, "beta-gone")); err != nil {
 		t.Fatalf("remove beta: %v", err)
 	}
-	code, stdout, stderr = regressRun(t, "status", "--store", storeA)
+	env.setSources(t, storeA)
+	code, stdout, stderr = regressRun(t, "status")
 	regressExpectCode(t, "status", code, regressExitOK, stdout, stderr)
 	regressContains(t, "status", stdout, "owned=1")
 	regressContains(t, "status", stdout, "dangling=1")
@@ -331,7 +397,8 @@ func TestRegressCopyStageAndSpecialContent(t *testing.T) {
 	regressMkdir(t, outsideDir)
 	regressSymlink(t, outsideDir, filepath.Join(agentDir, "alpha.sm-stage"))
 
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync --copy", code, regressExitOK, stdout, stderr)
 
 	if names := regressDirEntries(t, outsideDir); len(names) != 0 {
@@ -366,7 +433,8 @@ func TestRegressCopySymlinkedStoreSkill(t *testing.T) {
 	// store is <root>/data/skills, so ../../real reaches <root>/real.
 	regressSymlink(t, "../../real/beta", filepath.Join(env.store, "beta"))
 
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync --copy", code, regressExitOK, stdout, stderr)
 	for _, name := range []string{"alpha", "beta"} {
 		copied := filepath.Join(env.agentDir("one"), name)
@@ -396,7 +464,8 @@ func TestRegressForeignStageSurvives(t *testing.T) {
 	regressWrite(t, filepath.Join(agentDir, ".sm-stage-foo", "user.txt"), "mine too")
 
 	for run := 0; run < 2; run++ {
-		code, stdout, stderr := regressRun(t, "sync", "--copy")
+		env.setCopy(t, true)
+		code, stdout, stderr := regressRun(t, "sync")
 		regressExpectCode(t, "sync --copy", code, regressExitOK, stdout, stderr)
 	}
 	if regressRead(t, filepath.Join(agentDir, "x.sm-stage", "user.txt")) != "mine" {
@@ -413,7 +482,8 @@ func TestRegressForgedMarkerNotRemoved(t *testing.T) {
 	env.writeAgents(t, "[agents]\none = \"~/.one/skills\"\n")
 	regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
 	regressSkill(t, filepath.Join(env.store, "beta"), "beta")
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "first copy", code, regressExitOK, stdout, stderr)
 
 	copied := filepath.Join(env.agentDir("one"), "alpha")
@@ -426,7 +496,8 @@ func TestRegressForgedMarkerNotRemoved(t *testing.T) {
 		t.Fatalf("remove skill from store: %v", err)
 	}
 
-	code, stdout, stderr = regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr = regressRun(t, "sync")
 	regressExpectCode(t, "second copy", code, regressExitOK, stdout, stderr)
 	if regressRead(t, filepath.Join(copied, "user.txt")) != "user work" {
 		t.Fatal("forged-marker directory lost content after sync")
@@ -485,23 +556,6 @@ func TestRegressDangerousAgentDirsRefused(t *testing.T) {
 	})
 }
 
-// R12: --agent-home is literal; environment variables are not expanded.
-func TestRegressAgentHomeNoEnvExpansion(t *testing.T) {
-	env := newRegressEnv(t)
-	env.writeAgents(t, "[agents]\none = \"~/.one/skills\"\n")
-	regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
-	expanded := filepath.Join(env.root, "expanded")
-	regressMkdir(t, expanded)
-	t.Setenv("SM_REGRESS_VAR", expanded)
-	literal := filepath.Join(env.root, "$SM_REGRESS_VAR")
-	regressMkdir(t, literal)
-
-	code, stdout, stderr := regressRun(t, "sync", "--agent-home", literal)
-	regressExpectCode(t, "sync", code, regressExitOK, stdout, stderr)
-	regressExists(t, filepath.Join(literal, ".one", "skills", "alpha"))
-	regressAbsent(t, filepath.Join(expanded, ".one"))
-}
-
 // R14: orphaned targets are reported and cleaned by identity only.
 func TestRegressCleanOrphans(t *testing.T) {
 	env := newRegressEnv(t)
@@ -525,10 +579,8 @@ func TestRegressCleanOrphans(t *testing.T) {
 	regressContains(t, "status output", stdout+stderr, "orphaned target")
 	regressContains(t, "status output", stdout+stderr, twoDir)
 
-	code, stdout, stderr = regressRun(t, "clean", "--orphans", "--agent", "one")
-	regressExpectCode(t, "clean --orphans --agent", code, regressExitUsage, stdout, stderr)
-	code, stdout, stderr = regressRun(t, "clean", "--orphans", "--agent-home", filepath.Join(env.root, "profile"))
-	regressExpectCode(t, "clean --orphans --agent-home", code, regressExitUsage, stdout, stderr)
+	code, stdout, stderr = regressRun(t, "clean", "--orphans", "--dest", "one")
+	regressExpectCode(t, "clean --orphans --dest", code, regressExitUsage, stdout, stderr)
 
 	code, stdout, stderr = regressRun(t, "clean", "--orphans")
 	regressExpectCode(t, "clean --orphans", code, regressExitOK, stdout, stderr)
@@ -563,30 +615,44 @@ func TestRegressCleanOrphansKeepsAlias(t *testing.T) {
 	}
 }
 
-// R14: a --agent-home provisioned profile is listed but never an orphan.
-func TestRegressCleanOrphansKeepsProvisioned(t *testing.T) {
+// R14: another config's dest lives in that config's own ledger, so the
+// default config neither lists it as an orphan nor removes it.
+func TestRegressCleanOrphansLeavesOtherConfigs(t *testing.T) {
 	env := newRegressEnv(t)
 	regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
 	env.writeAgents(t, "[agents]\none = \"~/.one/skills\"\n")
-	profile := filepath.Join(env.root, "profile")
-	regressMkdir(t, profile)
-	code, stdout, stderr := regressRun(t, "sync", "--agent-home", profile)
-	regressExpectCode(t, "provision", code, regressExitOK, stdout, stderr)
-	provisioned := filepath.Join(profile, ".one", "skills", "alpha")
-	regressExists(t, provisioned)
+	regressWrite(t, filepath.Join(env.configDir, "skills-mapper", "work.json"),
+		`{"dests": [{"name": "run", "dir": "`+filepath.Join(env.root, "run")+`"}], "skills": ["alpha"]}`)
+	code, stdout, stderr := regressRun(t, "sync", "--config", "work")
+	regressExpectCode(t, "sync --config work", code, regressExitOK, stdout, stderr)
+	profileLink := filepath.Join(env.root, "run", "alpha")
+	regressExists(t, profileLink)
 
+	code, stdout, stderr = regressRun(t, "sync")
+	regressExpectCode(t, "sync", code, regressExitOK, stdout, stderr)
 	code, stdout, stderr = regressRun(t, "status")
 	regressExpectCode(t, "status", code, regressExitOK, stdout, stderr)
-	regressContains(t, "status output", stdout+stderr, "provisioned target")
+	if strings.Contains(stdout+stderr, "orphaned target") {
+		t.Fatalf("the other config's dest was listed as an orphan:\n%s%s", stdout, stderr)
+	}
 
 	code, stdout, stderr = regressRun(t, "clean", "--orphans")
 	regressExpectCode(t, "clean --orphans", code, regressExitOK, stdout, stderr)
-	if got := regressReadlink(t, provisioned); got != filepath.Join(env.store, "alpha") {
-		t.Fatalf("provisioned link = %q", got)
+	code, stdout, stderr = regressRun(t, "clean")
+	regressExpectCode(t, "clean", code, regressExitOK, stdout, stderr)
+	if got := regressReadlink(t, profileLink); got != filepath.Join(env.store, "alpha") {
+		t.Fatalf("the other config's link = %q", got)
 	}
+	regressAbsent(t, filepath.Join(env.agentDir("one"), "alpha"))
+
+	code, stdout, stderr = regressRun(t, "clean", "--config", "work")
+	regressExpectCode(t, "clean --config work", code, regressExitOK, stdout, stderr)
+	regressAbsent(t, profileLink)
 }
 
-// R15: probe inserts into the [agents] table and keeps the file loadable.
+// R15: probe adds dests to config.json, keeps the existing ones and the
+// file's mode, refuses a config it cannot load without touching it, and
+// follows a symlinked config.
 func TestRegressProbeConfigShapes(t *testing.T) {
 	setup := func(t *testing.T) *regressEnv {
 		env := newRegressEnv(t)
@@ -596,17 +662,7 @@ func TestRegressProbeConfigShapes(t *testing.T) {
 		regressMkdir(t, filepath.Join(env.home, ".claude"))
 		return env
 	}
-	const probedKey = "claude-code"
-	countKey := func(content string) int {
-		count := 0
-		for _, line := range strings.Split(content, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, probedKey+" ") || strings.HasPrefix(trimmed, probedKey+"=") || strings.HasPrefix(trimmed, "\""+probedKey+"\"") {
-				count++
-			}
-		}
-		return count
-	}
+	const probedKey = `"name": "claude-code"`
 	const configMode os.FileMode = 0o640
 	checkWrite := func(t *testing.T, env *regressEnv) {
 		info, err := os.Stat(env.agentsPath())
@@ -616,81 +672,44 @@ func TestRegressProbeConfigShapes(t *testing.T) {
 		if info.Mode().Perm() != configMode {
 			t.Fatalf("config mode %v, want %v", info.Mode().Perm(), configMode)
 		}
-		names := regressDirEntries(t, filepath.Dir(env.agentsPath()))
-		if len(names) != 1 || names[0] != "agents.toml" {
-			t.Fatalf("config dir has extra entries: %v", names)
+		for _, name := range regressDirEntries(t, filepath.Dir(env.agentsPath())) {
+			if strings.HasPrefix(name, ".") {
+				t.Fatalf("config dir has a leftover temp file: %s", name)
+			}
 		}
 	}
 
-	// Contract 11 makes any top-level table other than [agents] an error, so a
-	// foreign table after [agents] must be refused without touching the file
-	// rather than having entries appended into it.
-	t.Run("unknown table after agents refused", func(t *testing.T) {
+	t.Run("unknown key refused", func(t *testing.T) {
 		env := setup(t)
-		original := "# top comment\n[agents]\n# keep me\nfoo = \"~/.foo/skills\"\n\n[other]\nkey = \"value\"\n"
-		env.writeAgents(t, original)
+		original := `{"dests": [], "other": 1}`
+		regressWrite(t, env.agentsPath(), original)
 		code, stdout, stderr := regressRun(t, "probe", "--yes")
 		regressExpectCode(t, "probe", code, regressExitError, stdout, stderr)
 		if regressRead(t, env.agentsPath()) != original {
-			t.Fatal("config with unknown table was modified")
+			t.Fatal("config with an unknown key was modified")
 		}
 	})
-	t.Run("trailing comments after agents table", func(t *testing.T) {
+	t.Run("keeps existing dests and mode", func(t *testing.T) {
 		env := setup(t)
-		original := "# top comment\n[agents]\n# keep me\nfoo = \"~/.foo/skills\"\n\n# trailing section comment\n# more notes\n"
-		env.writeAgents(t, original)
+		env.writeAgents(t, "foo = \"~/.foo/skills\"\n")
 		if err := os.Chmod(env.agentsPath(), configMode); err != nil {
 			t.Fatalf("chmod: %v", err)
 		}
 		code, stdout, stderr := regressRun(t, "probe", "--yes")
 		regressExpectCode(t, "probe", code, regressExitOK, stdout, stderr)
 		content := regressRead(t, env.agentsPath())
-		keyIndex := strings.Index(content, probedKey)
-		agentsIndex := strings.Index(content, "[agents]")
-		if keyIndex < 0 || keyIndex < agentsIndex || countKey(content) != 1 {
-			t.Fatalf("probed entry not inside [agents] table:\n%s", content)
+		if strings.Count(content, probedKey) != 1 {
+			t.Fatalf("want one claude-code dest:\n%s", content)
 		}
-		if strings.Count(content, "[agents]") != 1 {
-			t.Fatalf("duplicate [agents] header:\n%s", content)
-		}
-		for _, comment := range []string{"# keep me", "# top comment", "# trailing section comment", "# more notes"} {
-			regressContains(t, "config", content, comment)
-		}
+		regressContains(t, "config", content, `"dir": "~/.foo/skills"`)
+		regressContains(t, "config", content, `"dir": "~/.claude/skills"`)
 		checkWrite(t, env)
 		code, stdout, stderr = regressRun(t, "status")
 		regressExpectCode(t, "status after probe", code, regressExitOK, stdout, stderr)
-	})
-	t.Run("comment only", func(t *testing.T) {
-		env := setup(t)
-		env.writeAgents(t, "# just a comment\n")
-		if err := os.Chmod(env.agentsPath(), configMode); err != nil {
-			t.Fatalf("chmod: %v", err)
-		}
-		code, stdout, stderr := regressRun(t, "probe", "--yes")
-		regressExpectCode(t, "probe", code, regressExitOK, stdout, stderr)
-		content := regressRead(t, env.agentsPath())
-		regressContains(t, "config", content, "# just a comment")
-		regressContains(t, "config", content, "[agents]")
-		if countKey(content) != 1 {
-			t.Fatalf("want one %s entry:\n%s", probedKey, content)
-		}
-		checkWrite(t, env)
-		code, stdout, stderr = regressRun(t, "status")
-		regressExpectCode(t, "status after probe", code, regressExitOK, stdout, stderr)
-	})
-	t.Run("inline table refused", func(t *testing.T) {
-		env := setup(t)
-		original := "agents = { foo = \"~/.foo/skills\" }\n"
-		env.writeAgents(t, original)
-		code, stdout, stderr := regressRun(t, "probe", "--yes")
-		regressExpectCode(t, "probe", code, regressExitError, stdout, stderr)
-		if regressRead(t, env.agentsPath()) != original {
-			t.Fatal("inline config was modified")
-		}
 	})
 	t.Run("second run no duplicates", func(t *testing.T) {
 		env := setup(t)
-		env.writeAgents(t, "[agents]\n# existing comment\nfoo = \"~/.foo/skills\"\n")
+		env.writeAgents(t, "foo = \"~/.foo/skills\"\n")
 		if err := os.Chmod(env.agentsPath(), configMode); err != nil {
 			t.Fatalf("chmod: %v", err)
 		}
@@ -699,13 +718,28 @@ func TestRegressProbeConfigShapes(t *testing.T) {
 			regressExpectCode(t, "probe", code, regressExitOK, stdout, stderr)
 		}
 		content := regressRead(t, env.agentsPath())
-		if countKey(content) != 1 {
-			t.Fatalf("want one %s entry after two runs:\n%s", probedKey, content)
+		if strings.Count(content, probedKey) != 1 {
+			t.Fatalf("want one claude-code dest after two runs:\n%s", content)
 		}
-		regressContains(t, "config", content, "# existing comment")
 		checkWrite(t, env)
-		code, stdout, stderr := regressRun(t, "status")
-		regressExpectCode(t, "status after probe", code, regressExitOK, stdout, stderr)
+	})
+	t.Run("symlinked config is followed", func(t *testing.T) {
+		env := setup(t)
+		real := filepath.Join(env.root, "dotfiles", "config.json")
+		regressWrite(t, real, `{"dests": []}`)
+		regressSymlink(t, real, env.agentsPath())
+		code, stdout, stderr := regressRun(t, "probe", "--yes")
+		regressExpectCode(t, "probe", code, regressExitOK, stdout, stderr)
+		if got := regressReadlink(t, env.agentsPath()); got != real {
+			t.Fatalf("config link now points at %q, want %q", got, real)
+		}
+		regressContains(t, "dotfiles config", regressRead(t, real), probedKey)
+	})
+	t.Run("missing config is created", func(t *testing.T) {
+		env := setup(t)
+		code, stdout, stderr := regressRun(t, "probe", "--yes")
+		regressExpectCode(t, "probe", code, regressExitOK, stdout, stderr)
+		regressContains(t, "config", regressRead(t, env.agentsPath()), probedKey)
 	})
 }
 
@@ -778,7 +812,8 @@ func TestRegressCopyModesSanitized(t *testing.T) {
 	if err := os.Chmod(setuid, 0o755|os.ModeSetuid|os.ModeSetgid); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync --copy", code, regressExitOK, stdout, stderr)
 	for _, name := range []string{"wide.txt", "tool.sh", "SKILL.md"} {
 		info, err := os.Stat(filepath.Join(env.agentDir("one"), "alpha", name))
@@ -908,7 +943,8 @@ func TestRegressMistypedStoreKeepsLinks(t *testing.T) {
 	regressWrite(t, filepath.Join(mistyped, "notes", "todo.txt"), "x")
 	regressMkdir(t, filepath.Join(mistyped, "UPPER"))
 
-	code, stdout, stderr = regressRun(t, "sync", "--store", mistyped)
+	env.setSources(t, mistyped)
+	code, stdout, stderr = regressRun(t, "sync")
 	if got := regressReadlink(t, link); got != filepath.Join(env.store, "alpha") {
 		t.Fatalf("mistyped store changed link to %q (exit %d)\nstdout:%s\nstderr:%s", got, code, stdout, stderr)
 	}
@@ -960,9 +996,9 @@ func TestRegressStatusAndConfigDiagnostics(t *testing.T) {
 		regressContains(t, "status", stdout, "owned=1")
 		regressContains(t, "status", stdout, "dangling=1")
 	})
-	t.Run("agent typo table", func(t *testing.T) {
+	t.Run("dests typo key", func(t *testing.T) {
 		env := newRegressEnv(t)
-		env.writeAgents(t, "[agent]\none = \"~/.one/skills\"\n")
+		regressWrite(t, env.agentsPath(), `{"dest": [{"name": "one", "dir": "~/.one/skills"}]}`)
 		regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
 		code, stdout, stderr := regressRun(t, "sync")
 		regressExpectCode(t, "sync", code, regressExitError, stdout, stderr)
@@ -970,7 +1006,7 @@ func TestRegressStatusAndConfigDiagnostics(t *testing.T) {
 	})
 	t.Run("invalid config has no init hint", func(t *testing.T) {
 		env := newRegressEnv(t)
-		env.writeAgents(t, "this is [[[ not toml\n")
+		regressWrite(t, env.agentsPath(), "this is [[[ not json\n")
 		code, stdout, stderr := regressRun(t, "sync")
 		regressExpectCode(t, "sync", code, regressExitError, stdout, stderr)
 		regressNotContains(t, "stderr", stderr, "sm init")
@@ -983,13 +1019,13 @@ func TestRegressStatusAndConfigDiagnostics(t *testing.T) {
 	})
 }
 
-// R27: the zero-agents message must not come with a failure exit.
+// R27: the zero-dests message must not come with a failure exit.
 func TestRegressZeroAgentsExit(t *testing.T) {
 	env := newRegressEnv(t)
 	env.writeAgents(t, "[agents]\n")
 	regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
 	code, stdout, stderr := regressRun(t, "sync")
-	regressContains(t, "sync output", stdout+stderr, "no agents enabled in agents.toml")
+	regressContains(t, "sync output", stdout+stderr, "no dests in "+env.agentsPath())
 	if code == regressExitUsage {
 		t.Fatalf("zero agents is not a usage error\nstdout:%s\nstderr:%s", stdout, stderr)
 	}
@@ -1041,10 +1077,12 @@ func TestRegressSummaryTerms(t *testing.T) {
 		env := newRegressEnv(t)
 		env.writeAgents(t, "[agents]\none = \"~/.one/skills\"\n")
 		regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
-		code, stdout, stderr := regressRun(t, "sync", "--copy")
+		env.setCopy(t, true)
+		code, stdout, stderr := regressRun(t, "sync")
 		regressExpectCode(t, "first", code, regressExitOK, stdout, stderr)
 		regressContains(t, "first", stdout, "one +1 ~0 -0")
-		code, stdout, stderr = regressRun(t, "sync", "--copy")
+		env.setCopy(t, true)
+		code, stdout, stderr = regressRun(t, "sync")
 		regressExpectCode(t, "second", code, regressExitOK, stdout, stderr)
 		regressContains(t, "second", stdout, "one +0 ~1 -0")
 	})

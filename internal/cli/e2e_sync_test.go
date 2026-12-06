@@ -27,13 +27,8 @@ func TestInit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(content), "[agents]") {
-			t.Fatalf("starter config lacks [agents] table: %q", content)
-		}
-		for _, agent := range []string{"claude-code", "copilot", "hax", "pi", "oh-my-pi", "kit"} {
-			if !strings.Contains(string(content), agent) {
-				t.Errorf("starter config does not mention known agent %q", agent)
-			}
+		if string(content) != "{\n  \"dests\": []\n}\n" {
+			t.Fatalf("starter config = %q, want an empty dests list", content)
 		}
 	})
 
@@ -41,14 +36,14 @@ func TestInit(t *testing.T) {
 		fixture := newEnv(t)
 		addSkill(t, fixture.storeDir, "alpha")
 		mustRun(t, "init")
-		// Known agents are commented out, so no agent is enabled.
+		// The starter config has no dests yet.
 		expectCode(t, run("sync"), exitOK)
 	})
 
 	t.Run("second init fails and does not clobber", func(t *testing.T) {
 		fixture := newEnv(t)
 		mustRun(t, "init")
-		custom := "[agents]\nmine = \"~/.mine/skills\"\n"
+		custom := configJSON(map[string]string{"mine": "~/.mine/skills"}, nil, nil)
 		writeFile(t, fixture.configPath, custom)
 		r := run("init")
 		if r.code == exitOK {
@@ -355,14 +350,15 @@ func TestSyncMissingStoreChangesNothing(t *testing.T) {
 		}
 	})
 
-	t.Run("--store nonexistent dir", func(t *testing.T) {
+	t.Run("listed nonexistent source", func(t *testing.T) {
 		fixture, agentDir := singleAgentEnv(t)
 		addSkills(t, fixture.storeDir, "alpha")
 		mustRun(t, "sync")
 		stateBefore := readStateBytes(t, fixture)
 		missing := filepath.Join(fixture.root, "no-such-store")
+		writeFile(t, fixture.configPath, configJSON(map[string]string{"claude-code": "~/.claude/skills"}, []string{missing}, nil))
 
-		r := run("sync", "--store", missing)
+		r := run("sync")
 		if r.code == exitOK {
 			t.Fatalf("expected non-zero exit\n%s", r)
 		}
@@ -447,9 +443,9 @@ func TestSyncAgentConfigValues(t *testing.T) {
 		assertAbsent(t, fixture.statePath)
 	})
 
-	t.Run("empty agents table succeeds", func(t *testing.T) {
+	t.Run("empty dests list succeeds", func(t *testing.T) {
 		fixture := newEnv(t)
-		writeFile(t, fixture.configPath, "[agents]\n")
+		writeFile(t, fixture.configPath, `{"dests": []}`)
 		addSkill(t, fixture.storeDir, "alpha")
 		expectCode(t, run("sync"), exitOK)
 	})
@@ -495,22 +491,27 @@ func TestSyncWithoutConfig(t *testing.T) {
 	}
 }
 
-func TestSyncDataHomeUnsetFallsBackToHomeLocalShare(t *testing.T) {
+// With XDG_DATA_HOME and XDG_STATE_HOME unset, the legacy store is read
+// from ~/.local/share/skills and the ledger is written under
+// ~/.local/state/skills-mapper.
+func TestSyncXDGUnsetFallsBackToHomeDefaults(t *testing.T) {
 	fixture := newEnv(t)
 	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	writeAgents(t, fixture, map[string]string{"claude-code": "~/.claude/skills"})
-	defaultStore := filepath.Join(fixture.home, ".local", "share", "skills")
-	addSkill(t, defaultStore, "alpha")
+	legacyStore := filepath.Join(fixture.home, ".local", "share", "skills")
+	addSkill(t, legacyStore, "alpha")
 	mustRun(t, "sync")
-	assertAgentLinks(t, filepath.Join(fixture.home, ".claude", "skills"), defaultStore, "alpha")
-	statePath := filepath.Join(fixture.home, ".local", "share", "skills-mapper", "state.json")
-	if _, err := os.Stat(statePath); err != nil {
-		t.Fatalf("state should be under fallback data dir: %v", err)
+	assertAgentLinks(t, filepath.Join(fixture.home, ".claude", "skills"), legacyStore, "alpha")
+	ledgers, err := filepath.Glob(filepath.Join(fixture.home, ".local", "state", "skills-mapper", "config-*.state.json"))
+	if err != nil || len(ledgers) != 1 {
+		t.Fatalf("want one ledger under ~/.local/state/skills-mapper, got %v (%v)", ledgers, err)
 	}
+	assertAbsent(t, filepath.Join(fixture.home, ".local", "share", "skills-mapper"))
 }
 
-// R19: two agents spelling the same directory are synced once, and the
-// warning names both so the user can fix agents.toml.
+// R19: two dests spelling the same directory are synced once, and the
+// warning names both so the user can fix the config.
 func TestDoSync_AliasedAgentDirsSyncedOnce(t *testing.T) {
 	fixture := newEnv(t)
 	realDir := filepath.Join(fixture.home, ".claude", "skills")
@@ -526,7 +527,7 @@ func TestDoSync_AliasedAgentDirsSyncedOnce(t *testing.T) {
 	if r.stdout != "sync: claude-code +1 -0\n" {
 		t.Fatalf("summary mismatch\n%s", r)
 	}
-	if !strings.Contains(r.stderr, "agent copycat maps to the same directory as agent claude-code") {
+	if !strings.Contains(r.stderr, "dest copycat maps to the same directory as dest claude-code") {
 		t.Fatalf("warning should name both agents\n%s", r)
 	}
 	assertAgentLinks(t, realDir, fixture.storeDir, "alpha")
@@ -541,7 +542,7 @@ func TestSyncZeroAgents(t *testing.T) {
 	writeAgents(t, fixture, map[string]string{})
 	addSkills(t, fixture.storeDir, "alpha")
 	r := mustRun(t, "sync")
-	if r.stdout != "no agents enabled in agents.toml\n" {
+	if r.stdout != "no dests in "+fixture.configPath+" (run 'sm probe' or edit it)\n" {
 		t.Fatalf("summary mismatch\n%s", r)
 	}
 }

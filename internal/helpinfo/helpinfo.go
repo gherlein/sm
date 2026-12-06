@@ -21,9 +21,9 @@ func DefaultStore() string {
 	if err != nil {
 		return "error: " + pathutil.Printable(err.Error())
 	}
-	origin := "set " + store.DefaultStoreEnv + " to move it"
+	origin := "where ms and install-skill write; set " + store.DefaultStoreEnv + " to move it"
 	if _, isSet := os.LookupEnv(store.DefaultStoreEnv); isSet {
-		origin = "set by " + store.DefaultStoreEnv
+		origin = "where ms and install-skill write; set by " + store.DefaultStoreEnv
 	}
 	return fmt.Sprintf("%s  (%s; %s)", pathutil.Printable(storeDir), StoreContents(storeDir), origin)
 }

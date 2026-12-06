@@ -9,7 +9,7 @@ import (
 const defaultStoreEnv = "SM_DEFAULT_STORE_DIR"
 
 func TestRun_DefaultDestinationHonorsEnv(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	isolateHome(t, t.TempDir())
 	envStore := filepath.Join(t.TempDir(), "envstore")
 	t.Setenv(defaultStoreEnv, envStore)
 	source := sourceFixture(t)
@@ -22,7 +22,7 @@ func TestRun_DefaultDestinationHonorsEnv(t *testing.T) {
 }
 
 func TestRun_ExplicitDestinationBeatsEnv(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	isolateHome(t, t.TempDir())
 	envStore := filepath.Join(t.TempDir(), "envstore")
 	destination := filepath.Join(t.TempDir(), "dest")
 	t.Setenv(defaultStoreEnv, envStore)
@@ -36,7 +36,7 @@ func TestRun_ExplicitDestinationBeatsEnv(t *testing.T) {
 }
 
 func TestRun_EmptyEnvIsError(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	isolateHome(t, t.TempDir())
 	t.Setenv(defaultStoreEnv, "")
 	source := sourceFixture(t)
 

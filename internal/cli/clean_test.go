@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gherlein/sm/internal/agents"
+	"github.com/gherlein/sm/internal/config"
 	"github.com/gherlein/sm/internal/link"
 	"github.com/gherlein/sm/internal/state"
 )
@@ -25,7 +26,7 @@ func TestDoClean_RemovesOwnedLinks(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", false, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", false, &out)
 	if err != nil {
 		t.Fatalf("doClean: %v", err)
 	}
@@ -65,7 +66,7 @@ func TestDoClean_LeavesUnmanaged(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if _, err := doClean(fixture.cfg, fixture.statePath, "", false, &out); err != nil {
+	if _, err := testClean(fixture.cfg, fixture.statePath, "", false, &out); err != nil {
 		t.Fatalf("doClean: %v", err)
 	}
 	info, err := os.Lstat(unmanagedDir)
@@ -77,7 +78,7 @@ func TestDoClean_LeavesUnmanaged(t *testing.T) {
 func TestDoClean_OnlyAgent(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	otherDir := filepath.Join(filepath.Dir(fixture.agentDir), "other", "skills")
-	cfg := agents.Config{Agents: []agents.Agent{
+	cfg := config.Config{Agents: []agents.Agent{
 		{Name: "claude-code", Dir: otherDir},
 		{Name: "copilot", Dir: fixture.agentDir},
 	}}
@@ -93,7 +94,7 @@ func TestDoClean_OnlyAgent(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if _, err := doClean(cfg, fixture.statePath, "copilot", false, &out); err != nil {
+	if _, err := testClean(cfg, fixture.statePath, "copilot", false, &out); err != nil {
 		t.Fatalf("doClean: %v", err)
 	}
 	if isSymlink(t, filepath.Join(fixture.agentDir, "alpha")) {
@@ -114,7 +115,7 @@ func TestDoClean_OnlyAgent(t *testing.T) {
 func TestDoClean_UnknownAgent(t *testing.T) {
 	fixture := newSyncFixture(t)
 	var out bytes.Buffer
-	if _, err := doClean(fixture.cfg, fixture.statePath, "nope", false, &out); err == nil {
+	if _, err := testClean(fixture.cfg, fixture.statePath, "nope", false, &out); err == nil {
 		t.Fatal("expected error for unknown agent")
 	}
 }
@@ -142,7 +143,7 @@ func TestDoClean_RecordedNameReplacedByRealDir(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", false, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", false, &out)
 	if err != nil {
 		t.Fatalf("doClean must not abort: %v", err)
 	}
@@ -169,7 +170,7 @@ func TestDoClean_RecordedNameReplacedByRealDir(t *testing.T) {
 func TestDoClean_LeavesUserReplacedRecordedLink(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	linkPath := filepath.Join(fixture.agentDir, "alpha")
@@ -182,7 +183,7 @@ func TestDoClean_LeavesUserReplacedRecordedLink(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", false, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", false, &out)
 	if err != nil {
 		t.Fatalf("doClean: %v", err)
 	}
@@ -212,7 +213,7 @@ func TestDoClean_LeavesUserReplacedRecordedLink(t *testing.T) {
 func TestDoClean_RespectsLock(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := state.Lock(fixture.statePath, stateLockHolder)
@@ -226,7 +227,7 @@ func TestDoClean_RespectsLock(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	_, err = doClean(fixture.cfg, fixture.statePath, "", false, &out)
+	_, err = testClean(fixture.cfg, fixture.statePath, "", false, &out)
 	want := "another sm or ms process is running (lock " + fixture.statePath + ".lock)"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
@@ -266,7 +267,7 @@ func TestDoClean_OrphansRemovesIdentityCheckedEntries(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", true, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", true, &out)
 	if err != nil {
 		t.Fatalf("doClean --orphans: %v", err)
 	}
@@ -299,11 +300,11 @@ func TestDoClean_OrphansRemovesIdentityCheckedEntries(t *testing.T) {
 func TestDoClean_OrphansNoneFound(t *testing.T) {
 	fixture := newSyncFixture(t, "alpha")
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", true, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", true, &out)
 	if err != nil {
 		t.Fatalf("doClean --orphans: %v", err)
 	}
@@ -318,7 +319,7 @@ func TestDoClean_OrphansNoneFound(t *testing.T) {
 func TestDoClean_OrphansWithAgentIsRejected(t *testing.T) {
 	fixture := newSyncFixture(t)
 	var out bytes.Buffer
-	if _, err := doClean(fixture.cfg, fixture.statePath, "fake", true, &out); err == nil {
+	if _, err := testClean(fixture.cfg, fixture.statePath, "fake", true, &out); err == nil {
 		t.Fatal("expected an error combining --orphans with --agent")
 	}
 }
@@ -341,7 +342,7 @@ func newHomeFixture(t *testing.T, skillNames ...string) homeFixture {
 	}
 	t.Setenv("HOME", home)
 	fixture.agentDir = filepath.Join(home, ".claude", "skills")
-	fixture.cfg = agents.Config{Agents: []agents.Agent{{Name: "fake", Dir: fixture.agentDir}}}
+	fixture.cfg = config.Config{Agents: []agents.Agent{{Name: "fake", Dir: fixture.agentDir}}}
 	return homeFixture{syncFixture: fixture, root: root, home: home}
 }
 
@@ -374,7 +375,7 @@ func TestDoClean_OrphansLeavesAliasedAgentLinksIntact(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", true, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", true, &out)
 	if err != nil {
 		t.Fatalf("doClean --orphans: %v", err)
 	}
@@ -384,7 +385,7 @@ func TestDoClean_OrphansLeavesAliasedAgentLinksIntact(t *testing.T) {
 	if got := readLink(t, filepath.Join(fixture.agentDir, "alpha")); got != storePath {
 		t.Errorf("live agent's link points at %q, want %q", got, storePath)
 	}
-	if !strings.Contains(out.String(), aliasDir+": same directory as agent fake; dropped its duplicate record, removed nothing") {
+	if !strings.Contains(out.String(), aliasDir+": same directory as dest fake; dropped its duplicate record, removed nothing") {
 		t.Errorf("alias handling not reported: %q", out.String())
 	}
 	after := loadState(t, fixture.statePath)
@@ -393,47 +394,6 @@ func TestDoClean_OrphansLeavesAliasedAgentLinksIntact(t *testing.T) {
 	}
 	if got := after.Targets[fixture.agentDir].Links["alpha"]; got != storePath {
 		t.Errorf("live agent's record = %q, want %q", got, storePath)
-	}
-}
-
-// Scenario B: a profile provisioned with sync --agent-home is not an orphan;
-// only an explicit clean --agent-home may remove it.
-func TestDoClean_OrphansLeavesProvisionedAgentHomeTargets(t *testing.T) {
-	fixture := newHomeFixture(t, "alpha")
-	containerHome := filepath.Join(fixture.root, "ctr-home")
-	provisionedDir := filepath.Join(containerHome, ".claude", "skills")
-	provisioned := agents.Config{Agents: []agents.Agent{{Name: "fake", Dir: provisionedDir}}}
-	var log bytes.Buffer
-	if _, err := doSync(provisioned, []string{fixture.storeDir}, fixture.statePath, syncOptions{CopyMode: true}, &log); err != nil {
-		t.Fatal(err)
-	}
-	stateBefore, err := os.ReadFile(fixture.statePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", true, &out)
-	if err != nil {
-		t.Fatalf("doClean --orphans: %v", err)
-	}
-	if summary != noOrphansSummary {
-		t.Errorf("summary %q, want %q", summary, noOrphansSummary)
-	}
-	owned, err := link.IsOwnedCopy(provisionedDir, "alpha", filepath.Join(fixture.storeDir, "alpha"))
-	if err != nil || !owned {
-		t.Errorf("provisioned copy was disturbed: %v, %v", owned, err)
-	}
-	wantNotice := provisionedDir + ": provisioned with --agent-home; left alone (clean with: sm clean --agent-home " + containerHome + ")"
-	if !strings.Contains(out.String(), wantNotice) {
-		t.Errorf("output lacks %q: %q", wantNotice, out.String())
-	}
-	stateAfter, err := os.ReadFile(fixture.statePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(stateBefore, stateAfter) {
-		t.Error("state changed although nothing was cleaned")
 	}
 }
 
@@ -457,7 +417,7 @@ func TestDoClean_OrphansStillRemovesTrueOrphans(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", true, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", true, &out)
 	if err != nil {
 		t.Fatalf("doClean --orphans: %v", err)
 	}
@@ -508,7 +468,7 @@ func TestDoClean_OrphansMergesVerifiedAliasRecordsIntoLiveKey(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", true, &out)
+	summary, err := testClean(fixture.cfg, fixture.statePath, "", true, &out)
 	if err != nil {
 		t.Fatalf("doClean --orphans: %v", err)
 	}
@@ -541,7 +501,7 @@ func TestDoClean_OrphansMergesVerifiedAliasRecordsIntoLiveKey(t *testing.T) {
 	}
 
 	var log bytes.Buffer
-	if _, err := doSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, syncOptions{}, &log); err != nil {
+	if _, err := testSync(fixture.cfg, []string{fixture.storeDir}, fixture.statePath, testOpts{}, &log); err != nil {
 		t.Fatalf("doSync: %v", err)
 	}
 	if strings.Contains(log.String(), "alpha exists and is not managed by sm") {
@@ -549,76 +509,5 @@ func TestDoClean_OrphansMergesVerifiedAliasRecordsIntoLiveKey(t *testing.T) {
 	}
 	if _, recorded := loadState(t, fixture.statePath).Targets[fixture.agentDir].Links["alpha"]; !recorded {
 		t.Error("alpha record lost on the next sync")
-	}
-}
-
-func TestProvisionedUnder_PrefersLongestSuffix(t *testing.T) {
-	home := "/home/u"
-	cfg := agents.Config{Agents: []agents.Agent{
-		{Name: "a-generic", Dir: "/home/u/skills"},
-		{Name: "pi", Dir: "/home/u/.pi/skills"},
-	}}
-	agentName, agentHome, isProvisioned := provisionedUnder(cfg, []string{home}, "/ctr/.pi/skills")
-	if !isProvisioned || agentName != "pi" || agentHome != "/ctr" {
-		t.Errorf("provisionedUnder = (%q, %q, %v), want (\"pi\", \"/ctr\", true)", agentName, agentHome, isProvisioned)
-	}
-}
-
-// TestCleanOrphansSkipsMappedTarget proves a target sm created with `sm map`
-// (marked Mapped, never in agents.toml) is left alone by clean --orphans
-// instead of being swept as an orphaned agent directory.
-func TestCleanOrphansSkipsMappedTarget(t *testing.T) {
-	fixture := newSyncFixture(t, "alpha")
-	mappedDir := filepath.Join(t.TempDir(), "run")
-	current := loadState(t, fixture.statePath)
-	seedOwnedLink(t, current, mappedDir, "alpha", filepath.Join(fixture.storeDir, "alpha"))
-	target := current.Targets[mappedDir]
-	target.Mapped = true
-	current.Targets[mappedDir] = target
-	if err := current.Save(fixture.statePath); err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	summary, err := doClean(fixture.cfg, fixture.statePath, "", true, &out)
-	if err != nil {
-		t.Fatalf("doClean --orphans: %v", err)
-	}
-	if summary != noOrphansSummary {
-		t.Errorf("summary %q, want %q", summary, noOrphansSummary)
-	}
-	if !isSymlink(t, filepath.Join(mappedDir, "alpha")) {
-		t.Error("mapped target link was removed by --orphans")
-	}
-	after := loadState(t, fixture.statePath)
-	if _, recorded := after.Targets[mappedDir].Links["alpha"]; !recorded {
-		t.Error("mapped target record was dropped by --orphans")
-	}
-}
-
-// TestCleanOrphansDropsGoneMappedTarget proves clean --orphans drops the record
-// of a mapped target whose folder was deleted, and only that record.
-func TestCleanOrphansDropsGoneMappedTarget(t *testing.T) {
-	fixture := newSyncFixture(t, "alpha")
-	goneDir := filepath.Join(t.TempDir(), "gone-run")
-	current := loadState(t, fixture.statePath)
-	current.Targets[goneDir] = state.Target{
-		Links:  map[string]string{"alpha": filepath.Join(fixture.storeDir, "alpha")},
-		Mapped: true,
-	}
-	if err := current.Save(fixture.statePath); err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	if _, err := doClean(fixture.cfg, fixture.statePath, "", true, &out); err != nil {
-		t.Fatalf("doClean --orphans: %v", err)
-	}
-	if !strings.Contains(out.String(), goneDir+": mapped folder no longer exists; dropped its record") {
-		t.Errorf("output %q lacks the dropped-record notice", out.String())
-	}
-	after := loadState(t, fixture.statePath)
-	if _, recorded := after.Targets[goneDir]; recorded {
-		t.Error("record of a deleted mapped folder survived clean --orphans")
 	}
 }

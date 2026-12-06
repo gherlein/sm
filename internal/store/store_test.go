@@ -175,39 +175,65 @@ func TestEnumerate_MissingStore(t *testing.T) {
 	}
 }
 
-func TestDefaultPath_XDGDefault(t *testing.T) {
+// The default store is ~/skills; XDG_DATA_HOME no longer moves it.
+func TestDefaultPath_HomeSkills(t *testing.T) {
 	unsetDefaultStoreEnv(t)
-	t.Setenv("XDG_DATA_HOME", "")
-	path, err := DefaultPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasSuffix(path, "/.local/share/skills") {
-		t.Fatalf("got %q", path)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, xdg := range []string{"", "relative/dir", "/data"} {
+		t.Setenv("XDG_DATA_HOME", xdg)
+		path, err := DefaultPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path != filepath.Join(home, "skills") {
+			t.Fatalf("XDG_DATA_HOME=%q: got %q", xdg, path)
+		}
 	}
 }
 
-func TestDefaultPath_XDGRelativeIgnored(t *testing.T) {
-	unsetDefaultStoreEnv(t)
-	t.Setenv("XDG_DATA_HOME", "relative/dir")
-	path, err := DefaultPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasSuffix(path, "/.local/share/skills") {
-		t.Fatalf("got %q", path)
+// LegacyPath is $XDG_DATA_HOME/skills, falling back to ~/.local/share/skills
+// for an empty or relative XDG_DATA_HOME.
+func TestLegacyPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for xdg, want := range map[string]string{
+		"/data":        "/data/skills",
+		"":             filepath.Join(home, ".local", "share", "skills"),
+		"relative/dir": filepath.Join(home, ".local", "share", "skills"),
+	} {
+		t.Setenv("XDG_DATA_HOME", xdg)
+		path, err := LegacyPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path != want {
+			t.Fatalf("XDG_DATA_HOME=%q: got %q, want %q", xdg, path, want)
+		}
 	}
 }
 
-func TestDefaultPath_XDGSet(t *testing.T) {
+// DefaultSources is the default store then the legacy store; the
+// environment variable replaces only the first.
+func TestDefaultSources(t *testing.T) {
 	unsetDefaultStoreEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", "/data")
-	path, err := DefaultPath()
+	got, err := DefaultSources()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path != "/data/skills" {
-		t.Fatalf("got %q", path)
+	if want := []string{filepath.Join(home, "skills"), "/data/skills"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	t.Setenv(DefaultStoreEnv, "/x/store")
+	got, err = DefaultSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/x/store", "/data/skills"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 

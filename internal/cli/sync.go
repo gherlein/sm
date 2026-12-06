@@ -9,22 +9,17 @@ import (
 	"strings"
 
 	"github.com/gherlein/sm/internal/agents"
+	"github.com/gherlein/sm/internal/config"
 	"github.com/gherlein/sm/internal/link"
+	"github.com/gherlein/sm/internal/mapsel"
 	"github.com/gherlein/sm/internal/pathutil"
 	"github.com/gherlein/sm/internal/state"
 	"github.com/gherlein/sm/internal/store"
 )
 
-const (
-	// stateLockHolder names the tools that share the state lock in its
-	// contention message.
-	stateLockHolder = state.StateLockHolder
-
-	// noAgentsMessage is the whole sync output when agents.toml enables
-	// nothing; a bare "sync:" would read as a silent no-op instead of a
-	// configuration gap.
-	noAgentsMessage = "no agents enabled in agents.toml"
-)
+// stateLockHolder names the tools that share the lock in its contention
+// message.
+const stateLockHolder = state.StateLockHolder
 
 // afterEnumerate runs once the store has been enumerated and validated, before
 // anything is copied or linked. It is a test seam: tests swap a store entry
@@ -32,10 +27,10 @@ const (
 // Production code never reassigns it.
 var afterEnumerate = func(listing store.Listing) {}
 
-// syncOptions are the sync flags. AllowEmpty lets a store with no skills at
-// all prune every entry sm recorded, which is otherwise refused.
+// syncOptions are the sync flags. AllowEmpty lets sources with no skills at
+// all prune every entry sm recorded, which is otherwise refused. Whether a
+// dest gets symlinks or copies is the dest's own setting (agents.Agent.Copy).
 type syncOptions struct {
-	CopyMode   bool
 	DryRun     bool
 	Verbose    bool
 	AllowEmpty bool
@@ -64,20 +59,22 @@ func (counts syncCounts) format(agentName string, copyMode bool) string {
 	return term
 }
 
-// doSync fans the store out into every agent directory, as symlinks or, when
-// opts.CopyMode is set, as real copied directories. A missing store aborts
-// before any agent is touched: treating it as "no skills" would reconcile away
-// every entry sm ever created. Outside a dry run the state lock is held from
-// before state is read until after it is saved.
+// doSync places the config's skills (every skill in the sources, or only the
+// ones its "skills" list names) in every dest, as symlinks or, for a dest
+// with copy set, as real copied directories. A missing source aborts before
+// any dest is touched: treating it as "no skills" would reconcile away every
+// entry sm ever created. A listed skill that is not in the sources aborts the
+// same way. Outside a dry run the shared lock is held from before the ledger
+// is read until after it is saved.
 //
 // A copy that fails for one skill (an unreadable source file, say) does not
 // stop the run: the other skills and agents are still processed, state is
 // saved, and both the summary and the joined per-skill errors are returned.
 // Any other error (probe, identity, state, lock) stops the run and returns an
 // empty summary.
-func doSync(cfg agents.Config, storeDirs []string, statePath string, opts syncOptions, log io.Writer) (summary string, err error) {
+func doSync(cfg config.Config, storeDirs []string, statePath, lockPath string, opts syncOptions, log io.Writer) (summary string, err error) {
 	if len(cfg.Agents) == 0 {
-		return noAgentsMessage, nil
+		return noDestsMessage(cfg.Path), nil
 	}
 	listing, _, err := store.EnumerateStores(storeDirs)
 	if err != nil {
@@ -93,9 +90,16 @@ func doSync(cfg agents.Config, storeDirs []string, statePath string, opts syncOp
 	for _, warning := range listing.Warnings {
 		fmt.Fprintf(log, "warning: %s\n", warning)
 	}
+	selected := listing.Skills
+	if cfg.Skills != nil {
+		selected, err = mapsel.Select(listing, cfg.Skills)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w; no changes made", cfg.Path, err)
+		}
+	}
 
 	if !opts.DryRun {
-		unlock, lockErr := state.Lock(statePath, stateLockHolder)
+		unlock, lockErr := state.Lock(lockPath, stateLockHolder)
 		if lockErr != nil {
 			return "", lockErr
 		}
@@ -116,7 +120,7 @@ func doSync(cfg agents.Config, storeDirs []string, statePath string, opts syncOp
 	// records, let the run through, and prune every adopted entry.
 	adoptedAny := false
 	for _, agent := range cfg.Agents {
-		adopted, adoptErr := adoptAliasRecords(&current, agent, opts, log)
+		adopted, adoptErr := adoptAliasRecords(&current, agent, agent.Copy, opts.DryRun, log)
 		if adopted > 0 {
 			adoptedAny = true
 		}
@@ -125,9 +129,9 @@ func doSync(cfg agents.Config, storeDirs []string, statePath string, opts syncOp
 		}
 	}
 	if !opts.AllowEmpty {
-		if err := refuseEmptyStore(cfg, current, listing, storeDirs, opts.CopyMode); err != nil {
+		if err := refuseEmptyStore(cfg, current, listing, storeDirs); err != nil {
 			// Adoption already said it happened, so it is kept; a refusal
-			// with nothing adopted leaves the state file byte-identical.
+			// with nothing adopted leaves the ledger byte-identical.
 			if adoptedAny && !opts.DryRun {
 				return "", persistThenFail(current, statePath, err)
 			}
@@ -135,10 +139,10 @@ func doSync(cfg agents.Config, storeDirs []string, statePath string, opts syncOp
 		}
 	}
 
-	desired := make(map[string]string, len(listing.Skills))
+	desired := make(map[string]string, len(selected))
 	// pins ties each copy to the directory and manifest enumeration validated.
-	pins := make(map[string]link.StorePin, len(listing.Skills))
-	for _, skill := range listing.Skills {
+	pins := make(map[string]link.StorePin, len(selected))
+	for _, skill := range selected {
 		desired[skill.Name] = skill.Dir
 		pins[skill.Name] = link.StorePin{Dir: skill.Identity, Manifest: skill.ManifestIdentity}
 	}
@@ -152,7 +156,7 @@ func doSync(cfg agents.Config, storeDirs []string, statePath string, opts syncOp
 	for _, agent := range cfg.Agents {
 		var counts syncCounts
 		var applyErr error
-		if opts.CopyMode {
+		if agent.Copy {
 			var agentSkillErrors []error
 			counts, agentSkillErrors, applyErr = applyCopyTarget(&current, agent, desired, pins, unusable, statePath, opts, log)
 			skillErrors = append(skillErrors, agentSkillErrors...)
@@ -162,10 +166,11 @@ func doSync(cfg agents.Config, storeDirs []string, statePath string, opts syncOp
 		if applyErr != nil {
 			return "", errors.Join(append(skillErrors, withSyncHint(agent, applyErr))...)
 		}
-		parts = append(parts, counts.format(agent.Name, opts.CopyMode))
+		parts = append(parts, counts.format(agent.Name, agent.Copy))
 	}
 
 	if !opts.DryRun {
+		current.Config = cfg.Path
 		if err := current.Save(statePath); err != nil {
 			return "", errors.Join(append(skillErrors, err)...)
 		}
@@ -180,7 +185,7 @@ func withSyncHint(agent agents.Agent, err error) error {
 	if !errors.As(err, &unsafe) {
 		return err
 	}
-	return fmt.Errorf("%w; sync stops at this agent: fix the directory, or remove agent %s from agents.toml", err, agent.Name)
+	return fmt.Errorf("%w; sync stops at this dest: fix the directory, or remove dest %s from the config", err, agent.Name)
 }
 
 // adoptAliasRecords moves into the agent's own state key the records other
@@ -194,17 +199,17 @@ func withSyncHint(agent agents.Agent, err error) error {
 // verifies wins and the other keeps its record for clean --orphans. An alias
 // key left with no records is dropped. A dry run makes the same moves in
 // memory, so its plan and counts match a real run, and never saves them.
-func adoptAliasRecords(current *state.State, agent agents.Agent, opts syncOptions, log io.Writer) (int, error) {
+func adoptAliasRecords(current *state.State, agent agents.Agent, copyMode, dryRun bool, log io.Writer) (int, error) {
 	realDir, err := pathutil.ResolveExisting(agent.Dir)
 	if err != nil {
 		return 0, err
 	}
 	verify := recordVerifier(linkVerifies)
-	if opts.CopyMode {
+	if copyMode {
 		verify = link.IsOwnedCopy
 	}
 	verb := "adopted"
-	if opts.DryRun {
+	if dryRun {
 		verb = "would adopt"
 	}
 	total := 0
@@ -220,13 +225,13 @@ func adoptAliasRecords(current *state.State, agent agents.Agent, opts syncOption
 		}
 		alias := current.Targets[aliasDir]
 		aliasLedger := alias.Links
-		if opts.CopyMode {
+		if copyMode {
 			aliasLedger = alias.Copies
 		}
 		if len(aliasLedger) == 0 {
 			continue
 		}
-		ownerLedger := ownLedger(current, agent.Dir, opts.CopyMode)
+		ownerLedger := ownLedger(current, agent.Dir, copyMode)
 		adopted, err := adoptVerifiedRecords(agent.Dir, aliasLedger, ownerLedger, verify)
 		if adopted > 0 {
 			total += adopted
@@ -261,16 +266,16 @@ func ownLedger(current *state.State, dir string, copyMode bool) map[string]strin
 }
 
 // refuseEmptyStore stops a sync that would prune every recorded entry because
-// the store came back with nothing in it at all. An unmounted volume or a
-// mistyped --store looks exactly like that, and the damage is the whole agent
+// the sources came back with nothing in them at all. An unmounted volume or a
+// mistyped source looks exactly like that, and the damage is the whole agent
 // setup. Unusable entries alone do not prove this is the real store (a
-// mistyped --store full of unrelated directories has plenty, and one of them
+// mistyped source full of unrelated directories has plenty, and one of them
 // can share a recorded name by chance); an agent is spared the refusal only
 // when EVERY one of its recorded names is among them, which shows the real
 // store with a temporary problem, and those records are all kept by
 // plannable, so nothing is pruned. Only the ledger this mode reconciles
 // matters, since the other mode's entries are never pruned by this sync.
-func refuseEmptyStore(cfg agents.Config, current state.State, listing store.Listing, storeDirs []string, copyMode bool) error {
+func refuseEmptyStore(cfg config.Config, current state.State, listing store.Listing, storeDirs []string) error {
 	if len(listing.Skills) > 0 {
 		return nil
 	}
@@ -282,7 +287,7 @@ func refuseEmptyStore(cfg agents.Config, current state.State, listing store.List
 	for _, agent := range cfg.Agents {
 		target := current.Targets[agent.Dir]
 		ledger := target.Links
-		if copyMode {
+		if agent.Copy {
 			ledger = target.Copies
 		}
 		if len(ledger) == 0 || recordsOnly(ledger, unusable) {
@@ -293,11 +298,16 @@ func refuseEmptyStore(cfg agents.Config, current state.State, listing store.List
 	if len(affected) == 0 {
 		return nil
 	}
-	subject := "store " + storeDirs[0] + " has"
-	if len(storeDirs) > 1 {
-		subject = "stores " + strings.Join(storeDirs, ", ") + " have"
+	var subject string
+	switch len(storeDirs) {
+	case 0:
+		subject = "no source folder exists, so the sources have"
+	case 1:
+		subject = "source " + storeDirs[0] + " has"
+	default:
+		subject = "sources " + strings.Join(storeDirs, ", ") + " have"
 	}
-	return fmt.Errorf("%s no skills, but sm recorded entries for %s; refusing to remove them (pass --allow-empty if the store is meant to be empty)",
+	return fmt.Errorf("%s no skills, but sm recorded entries for %s; refusing to remove them (pass --allow-empty if the sources are meant to be empty)",
 		subject, strings.Join(affected, ", "))
 }
 

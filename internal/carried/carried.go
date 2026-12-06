@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gherlein/sm/internal/pathutil"
 	"github.com/gherlein/sm/internal/store"
 )
 
@@ -88,6 +89,7 @@ func RunInstall(s Skill, toolName string, args []string, stdout, stderr io.Write
 	flags.Usage = func() {}
 	force := flags.Bool("force", false, "replace an existing, differing skill of the same name")
 	flags.BoolVar(force, "f", false, "replace an existing, differing skill of the same name")
+	dir := flags.String("dir", "", "install into this store folder instead of the default store")
 	if code, done := parse(flags, args, stdout, stderr, installUsage(toolName)); done {
 		return code
 	}
@@ -96,8 +98,21 @@ func RunInstall(s Skill, toolName string, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, installUsage(toolName))
 		return exitUsage
 	}
+	// An empty --dir (typically an unset shell variable) must not quietly
+	// mean "the default store".
+	dirGiven := false
+	flags.Visit(func(set *flag.Flag) {
+		if set.Name == "dir" {
+			dirGiven = true
+		}
+	})
+	if dirGiven && *dir == "" {
+		fmt.Fprintf(stderr, "%s: install-skill: --dir must not be empty\n", toolName)
+		fmt.Fprintln(stderr, installUsage(toolName))
+		return exitUsage
+	}
 
-	outcome, target, err := s.install(*force)
+	outcome, target, err := s.install(*force, *dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: install-skill: %v\n", toolName, err)
 		return exitFailure
@@ -131,8 +146,8 @@ const (
 // staged in the parent of the resolved store (same filesystem, outside the
 // store's skills/ directory) then renamed into place, so a crash never leaves a
 // partial skill directory in the store (Section 6).
-func (s Skill) install(force bool) (outcome, string, error) {
-	storeDir, err := store.DefaultPath()
+func (s Skill) install(force bool, dir string) (outcome, string, error) {
+	storeDir, err := installStore(dir)
 	if err != nil {
 		return 0, "", err
 	}
@@ -199,6 +214,16 @@ func (s Skill) install(force bool) (outcome, string, error) {
 		return 0, target, errors.Join(fmt.Errorf("install %s: %w", target, err), restoreErr)
 	}
 	return replaced, target, nil
+}
+
+// installStore returns the store to install into: dir when given (a leading
+// "~" is expanded and a relative path is taken from the current directory),
+// otherwise the default store.
+func installStore(dir string) (string, error) {
+	if dir != "" {
+		return pathutil.Abs(dir)
+	}
+	return store.DefaultPath()
 }
 
 // equivalent reports whether the directory at target is already identical to
@@ -375,8 +400,10 @@ func printUsage(toolName string) string {
 
 func installUsage(toolName string) string {
 	return strings.Join([]string{
-		fmt.Sprintf("usage: %s install-skill [-f|--force]", toolName),
-		"  install the carried skill into the default store ($SM_DEFAULT_STORE_DIR, else $XDG_DATA_HOME/skills)",
+		fmt.Sprintf("usage: %s install-skill [--dir DIR] [-f|--force]", toolName),
+		"  install the carried skill into a store folder: DIR when given, else the",
+		"  default store ($SM_DEFAULT_STORE_DIR, else ~/skills)",
+		"  --dir DIR     install into DIR; sm reads it once it is in the config's \"sources\"",
 		"  -f, --force   replace an existing skill of the same name that differs",
 		"exit status: 0 installed or already present, 3 refused (exists and differs; use --force), 1 failure, 2 usage",
 	}, "\n")

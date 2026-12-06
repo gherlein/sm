@@ -11,11 +11,10 @@ import (
 )
 
 // Black-box tests for the final fix wave (Task 18): argument safety, lock
-// sharing with ms, provisioned-target spelling, clean adoption, copy-mode
+// sharing with ms, clean adoption, copy-mode
 // counts and per-skill failure isolation. Every test drives cli.Run only.
 
 const (
-	hardeningNoAgentsMessage   = "no agents enabled in agents.toml"
 	hardeningUnreadableMode    = 0o000
 	hardeningWorldWritableMode = 0o777
 )
@@ -43,23 +42,22 @@ func hardeningStateTargets(t *testing.T, statePath string) map[string]map[string
 	return decoded.Targets
 }
 
-// An explicitly empty path or agent value must never fall back to the default
-// (the real agent directories, every agent): it is a usage error that changes
+// An explicitly empty config or dest value must never fall back to the
+// default (the default config, every dest): it is a usage error that changes
 // nothing.
 func TestHardeningEmptyFlagValuesAreUsageErrors(t *testing.T) {
 	cases := []struct {
 		args []string
 		flag string
 	}{
-		{[]string{"sync", "--store", ""}, "--store"},
-		{[]string{"sync", "--agent-home", ""}, "--agent-home"},
-		{[]string{"sync", "--copy", "--agent-home", ""}, "--agent-home"},
-		{[]string{"sync", "--store="}, "--store"},
-		{[]string{"status", "--store", ""}, "--store"},
-		{[]string{"status", "--agent-home", ""}, "--agent-home"},
-		{[]string{"clean", "--agent", ""}, "--agent"},
-		{[]string{"clean", "--agent="}, "--agent"},
-		{[]string{"clean", "--agent-home", ""}, "--agent-home"},
+		{[]string{"sync", "--config", ""}, "--config"},
+		{[]string{"sync", "--config="}, "--config"},
+		{[]string{"status", "--config", ""}, "--config"},
+		{[]string{"clean", "--config", ""}, "--config"},
+		{[]string{"clean", "--dest", ""}, "--dest"},
+		{[]string{"clean", "--dest="}, "--dest"},
+		{[]string{"probe", "--config", ""}, "--config"},
+		{[]string{"init", "--config", ""}, "--config"},
 	}
 	for _, testCase := range cases {
 		t.Run(strings.Join(testCase.args, " "), func(t *testing.T) {
@@ -84,7 +82,8 @@ func TestHardeningStrayArgumentsAreUsageErrors(t *testing.T) {
 		{"sync", "now"},
 		{"status", "extra"},
 		{"clean", "a"},
-		{"clean", "--agent", "one", "extra"},
+		{"clean", "--dest", "one", "extra"},
+		{"migrate", "extra"},
 		{"probe", "extra"},
 		{"probe", "--dry-run", "extra"},
 		{"init", "extra"},
@@ -103,36 +102,6 @@ func TestHardeningStrayArgumentsAreUsageErrors(t *testing.T) {
 			regressAbsent(t, filepath.Join(env.agentDir("one"), "beta"))
 			assertSnapshotsEqual(t, before, snapshot(t, env.root))
 		})
-	}
-}
-
-// When HOME is a symlink and agents.toml spells the agent directory through
-// the resolved home, a --agent-home layout is still recognized as provisioned
-// and clean --orphans leaves it alone.
-func TestHardeningProvisionedRecognizedUnderResolvedHome(t *testing.T) {
-	env := newRegressEnv(t)
-	homeLink := filepath.Join(env.root, "home-link")
-	regressSymlink(t, env.home, homeLink)
-	t.Setenv("HOME", homeLink)
-	env.writeAgents(t, "[agents]\none = \""+filepath.Join(env.home, ".one", "skills")+"\"\n")
-	regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
-	profile := filepath.Join(env.root, "profile")
-	regressMkdir(t, profile)
-
-	code, stdout, stderr := regressRun(t, "sync", "--agent-home", profile)
-	regressExpectCode(t, "provision", code, regressExitOK, stdout, stderr)
-	provisioned := filepath.Join(profile, ".one", "skills", "alpha")
-	regressExists(t, provisioned)
-
-	code, stdout, stderr = regressRun(t, "status")
-	regressExpectCode(t, "status", code, regressExitOK, stdout, stderr)
-	regressContains(t, "status output", stdout, "provisioned target: "+filepath.Join(profile, ".one", "skills"))
-	regressNotContains(t, "status output", stdout, "orphaned target")
-
-	code, stdout, stderr = regressRun(t, "clean", "--orphans")
-	regressExpectCode(t, "clean --orphans", code, regressExitOK, stdout, stderr)
-	if got := regressReadlink(t, provisioned); got != filepath.Join(env.store, "alpha") {
-		t.Fatalf("provisioned link = %q", got)
 	}
 }
 
@@ -164,13 +133,13 @@ func TestHardeningCleanZeroAgentsMessage(t *testing.T) {
 	env.writeAgents(t, "[agents]\n")
 	code, stdout, stderr := regressRun(t, "clean")
 	regressExpectCode(t, "clean", code, regressExitOK, stdout, stderr)
-	if strings.TrimSpace(stdout) != hardeningNoAgentsMessage {
-		t.Fatalf("clean stdout = %q, want %q", stdout, hardeningNoAgentsMessage)
+	if want := "no dests in " + env.agentsPath() + " (run 'sm probe' or edit it)"; strings.TrimSpace(stdout) != want {
+		t.Fatalf("clean stdout = %q, want %q", stdout, want)
 	}
 
-	code, stdout, stderr = regressRun(t, "clean", "--agent", "one")
-	regressExpectCode(t, "clean --agent with no agents", code, regressExitError, stdout, stderr)
-	regressContains(t, "stderr", stderr, "unknown agent \"one\"")
+	code, stdout, stderr = regressRun(t, "clean", "--dest", "one")
+	regressExpectCode(t, "clean --dest with no dests", code, regressExitError, stdout, stderr)
+	regressContains(t, "stderr", stderr, "unknown dest \"one\"")
 }
 
 // A recorded copy that is already gone is reconciled away in both runs, so
@@ -180,7 +149,8 @@ func TestHardeningCopyDryRunCountsMatchWhenCopyAlreadyGone(t *testing.T) {
 	env.writeAgents(t, "[agents]\none = \"~/.one/skills\"\n")
 	regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
 	regressSkill(t, filepath.Join(env.store, "beta"), "beta")
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "first", code, regressExitOK, stdout, stderr)
 	for _, path := range []string{filepath.Join(env.store, "beta"), filepath.Join(env.agentDir("one"), "beta")} {
 		if err := os.RemoveAll(path); err != nil {
@@ -188,9 +158,11 @@ func TestHardeningCopyDryRunCountsMatchWhenCopyAlreadyGone(t *testing.T) {
 		}
 	}
 
-	code, dryStdout, stderr := regressRun(t, "sync", "--copy", "--dry-run")
+	env.setCopy(t, true)
+	code, dryStdout, stderr := regressRun(t, "sync", "--dry-run")
 	regressExpectCode(t, "dry run", code, regressExitOK, dryStdout, stderr)
-	code, realStdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, realStdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "real run", code, regressExitOK, realStdout, stderr)
 	regressContains(t, "dry run", dryStdout, "one +0 ~1 -1")
 	if dryStdout != realStdout {
@@ -222,7 +194,8 @@ func TestHardeningCopyIsolatesPerSkillFailure(t *testing.T) {
 		}
 	})
 
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync with one unreadable skill", code, regressExitError, stdout, stderr)
 	regressContains(t, "summary", stdout, "one +2 ~0 -0")
 	regressContains(t, "summary", stdout, "two +2 ~0 -0")
@@ -245,7 +218,8 @@ func TestHardeningCopyIsolatesPerSkillFailure(t *testing.T) {
 	if err := os.Chmod(secret, regressFileMode); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	code, stdout, stderr = regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr = regressRun(t, "sync")
 	regressExpectCode(t, "rerun", code, regressExitOK, stdout, stderr)
 	regressContains(t, "rerun summary", stdout, "one +1 ~2 -0")
 	regressContains(t, "rerun summary", stdout, "two +1 ~2 -0")
@@ -271,7 +245,8 @@ func TestHardeningCopyUnsafeAgentDirStopsOnce(t *testing.T) {
 		t.Fatalf("chmod: %v", err)
 	}
 
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync --copy into a world-writable dir", code, regressExitError, stdout, stderr)
 	if got := strings.Count(stderr, "world-writable"); got != 1 {
 		t.Fatalf("refusal reported %d times, want once:\n%s", got, stderr)
@@ -292,7 +267,8 @@ func TestHardeningCopyDryRunCountsMatchWhenCopyReplaced(t *testing.T) {
 	env.writeAgents(t, "[agents]\none = \"~/.one/skills\"\n")
 	regressSkill(t, filepath.Join(env.store, "alpha"), "alpha")
 	regressSkill(t, filepath.Join(env.store, "beta"), "beta")
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "first", code, regressExitOK, stdout, stderr)
 	userCopy := filepath.Join(env.agentDir("one"), "beta")
 	for _, path := range []string{filepath.Join(env.store, "beta"), userCopy} {
@@ -302,9 +278,11 @@ func TestHardeningCopyDryRunCountsMatchWhenCopyReplaced(t *testing.T) {
 	}
 	regressWrite(t, filepath.Join(userCopy, "mine.txt"), "user data")
 
-	code, dryStdout, dryStderr := regressRun(t, "sync", "--copy", "--dry-run")
+	env.setCopy(t, true)
+	code, dryStdout, dryStderr := regressRun(t, "sync", "--dry-run")
 	regressExpectCode(t, "dry run", code, regressExitOK, dryStdout, dryStderr)
-	code, realStdout, realStderr := regressRun(t, "sync", "--copy")
+	env.setCopy(t, true)
+	code, realStdout, realStderr := regressRun(t, "sync")
 	regressExpectCode(t, "real run", code, regressExitOK, realStdout, realStderr)
 	regressContains(t, "dry run", dryStdout, "one +0 ~1 -0")
 	if dryStdout != realStdout {

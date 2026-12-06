@@ -9,10 +9,11 @@ every agent the user runs.
 The specifications are authoritative; this guide condenses them into an order
 of work. When in doubt, read them:
 
-- Skill Self-Installation Specification v0.6:
+- Skill Self-Installation Specification v0.7 (`install-skill`, `--dir`,
+  `print-skill`, exit statuses):
   https://github.com/gherlein/skill-embedding-standard/blob/main/SKILL-INSTALL-SPEC.md
-- Skills Directory Specification v0.3 (store location, skill format,
-  equivalence):
+- Skills Directory Specification v0.4 (store location `~/skills`, the legacy
+  location, skill format, equivalence):
   https://github.com/gherlein/skill-embedding-standard/blob/main/SKILLS-DIRECTORY-SPEC.md
 
 **Definition of done:** the bundled check script passes against the built
@@ -58,22 +59,30 @@ relative path.
 
 Resolve the store on every invocation, in this order:
 
-1. If `SM_DEFAULT_STORE_DIR` is **set**:
+1. If `--dir DIR` was given: `DIR`. A leading `~/` (or exactly `~`) becomes
+   `$HOME`; a relative path is taken from the current directory. An empty
+   value (`--dir ""`, usually an unset shell variable) is a **usage error**
+   that writes nothing; never treat it as "not given".
+2. Otherwise, if `SM_DEFAULT_STORE_DIR` is **set**:
    - a leading `~/` (or exactly `~`) becomes `$HOME`; nothing else is expanded;
    - the result must be absolute;
    - set but **empty**, or **relative**, is an error. Print a message on stderr
      naming `SM_DEFAULT_STORE_DIR`, exit with your failure status, and **do not
-     fall back** to the locations below.
-2. Otherwise `$XDG_DATA_HOME/skills`, when `XDG_DATA_HOME` is set, non-empty
-   and absolute.
-3. Otherwise `$HOME/.local/share/skills`.
+     fall back** to the location below.
+3. Otherwise `$HOME/skills` (`~/skills`). Do **not** use
+   `$XDG_DATA_HOME/skills`: that was the default before `sm` 0.4. `sm` still
+   reads it by default, but new installs belong in `~/skills`.
 
 Then resolve symlinks in the store path (the store is often a link into a
 dotfiles or source checkout). Do not read any configuration file, contact the
 network, or need credentials. `install-skill` must work on a freshly
 downloaded, unconfigured binary.
 
-## 4. Implement `install-skill [-f|--force]`
+`sm` reads `~/skills` (or `SM_DEFAULT_STORE_DIR`) without any configuration. A
+folder given with `--dir` is read once the user's config lists it in
+`"sources"`; say so in your `install-skill --help`.
+
+## 4. Implement `install-skill [--dir DIR] [-f|--force]`
 
 1. Create the store directory if it is missing.
 2. Let the target be `<store>/<name>`.
@@ -98,7 +107,8 @@ downloaded, unconfigured binary.
      set-aside directory before exiting.
 5. Write only `<store>/<name>`. No index, lock or manifest files. Files should
    be readable by the user and not world-writable.
-6. Never prompt. The only choice is the presence of `-f`/`--force`.
+6. Never prompt. The only choices are `--dir` and the presence of
+   `-f`/`--force`.
 
 ## 5. Implement `print-skill`
 
@@ -112,6 +122,8 @@ from the store. Touch nothing on the filesystem. Needs no configuration.
 - **Refused** (exists and differs, no `--force`): a non-zero value.
 - **Failure** (store unwritable, I/O error, bad `SM_DEFAULT_STORE_DIR`): a
   **different** non-zero value.
+- **Usage error** (unknown flag, positional argument, empty `--dir`): `2` is
+  conventional.
 - Every error goes to stderr. Document the values in `install-skill --help`.
 
 `sm` and `ms` use `0` ok, `1` failure, `2` usage error, `3` refused. Reusing
@@ -124,8 +136,8 @@ This skill bundles a language-neutral check script. Once the tool builds, run:
 ```sh
 bash <store>/sm-cli/references/check-install-skill.sh '<tool command>' <name>
 # for example:
-bash ~/.local/share/skills/sm-cli/references/check-install-skill.sh ./bin/mytool mytool
-bash ~/.local/share/skills/sm-cli/references/check-install-skill.sh 'python3 dist/mytool.pyz' mytool
+bash ~/skills/sm-cli/references/check-install-skill.sh ./bin/mytool mytool
+bash ~/skills/sm-cli/references/check-install-skill.sh 'python3 dist/mytool.pyz' mytool
 ```
 
 Run it with `bash`: `install-skill` installs bundled files without the
@@ -134,14 +146,18 @@ throwaway `HOME` and `XDG_DATA_HOME` (your real store is never touched) and
 prints one `PASS:`/`FAIL:` line per check:
 
 - `print-skill` output declares the name and touches nothing;
-- install into a missing store; `SKILL.md` matches `print-skill` byte for byte;
+- install into a missing store at `~/skills` (not `$XDG_DATA_HOME/skills`);
+  `SKILL.md` matches `print-skill` byte for byte;
 - no staging leftovers;
 - re-run over an identical copy is a no-op;
 - a modified copy is refused, left untouched, with stderr naming the skill;
 - `--force` and `-f` each replace a modified copy;
 - `SM_DEFAULT_STORE_DIR` absolute and `~/` forms are honored, empty and
   relative are errors that write nothing;
-- refused and failure exit statuses differ.
+- refused and failure exit statuses differ;
+- `--dir DIR` installs into `DIR` ahead of `SM_DEFAULT_STORE_DIR`, expands `~`,
+  takes relative paths from the current directory, and an empty `--dir` is an
+  error that writes nothing.
 
 Fix every `FAIL:` line and re-run until it prints `all checks passed`. Then
 `<tool> install-skill && sm sync` delivers the skill to every agent.
@@ -151,7 +167,10 @@ Fix every `FAIL:` line and re-run until it prints `all checks passed`. Then
 - Skill directory name differs from the frontmatter `name`.
 - `SKILL.md` links to files elsewhere in the repository.
 - Reading the skill from disk next to the binary instead of from inside it.
-- Ignoring `SM_DEFAULT_STORE_DIR`, or falling back to XDG when it is invalid.
+- Ignoring `SM_DEFAULT_STORE_DIR`, or falling back to `~/skills` when it is
+  invalid.
+- Defaulting to the old `$XDG_DATA_HOME/skills` instead of `~/skills`.
+- Not supporting `--dir`, or treating an empty `--dir` as the default store.
 - Writing straight into `<store>/<name>` (a crash leaves a half skill), or
   staging inside the store.
 - Overwriting a user's modified copy without `--force`.

@@ -32,13 +32,13 @@ func hardeningHoldLock(t *testing.T, lockPath string) {
 	})
 }
 
-// ms takes the sm state lock before writing, so a running sm (holding it)
+// ms takes sm's shared lock before writing, so a running sm (holding it)
 // makes ms fail fast with nothing written.
 func TestHardeningIngestBlockedBySmStateLock(t *testing.T) {
 	env := newRegressEnv(t)
 	source := filepath.Join(env.root, "src")
 	regressSkill(t, filepath.Join(source, "alpha"), "alpha", "body")
-	lockPath := filepath.Join(env.dataDir, "skills-mapper", "state.json.lock")
+	lockPath := filepath.Join(env.dataDir, "skills-mapper", "sm.lock")
 	hardeningHoldLock(t, lockPath)
 
 	code, stdout, stderr := regressRun(t, source)

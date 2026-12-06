@@ -20,7 +20,8 @@ func TestSourceSafetyStoreSkillLinkedToAgentDirRefused(t *testing.T) {
 	regressSkill(t, filepath.Join(sandbox.store, "alpha"), "alpha")
 	regressSymlink(t, agentDir, filepath.Join(sandbox.store, "foo"))
 
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	sandbox.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync --copy", code, regressExitError, stdout, stderr)
 	regressContains(t, "stderr", stderr, "overlaps")
 	regressContains(t, "stderr", stderr, agentDir)
@@ -46,7 +47,8 @@ func TestSourceSafetyCopyDereferencesLinkedSkillFile(t *testing.T) {
 	regressWrite(t, filepath.Join(skillDir, "notes.txt"), "notes")
 	regressSymlink(t, manifest, filepath.Join(skillDir, "SKILL.md"))
 
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	sandbox.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync --copy", code, regressExitOK, stdout, stderr)
 	copied := filepath.Join(sandbox.agentDir("one"), "alpha", "SKILL.md")
 	info, err := os.Lstat(copied)
@@ -70,12 +72,16 @@ func TestSourceSafetyWorldWritableStoreRefused(t *testing.T) {
 	if err := os.Chmod(sandbox.store, 0o777); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	for _, args := range [][]string{{"sync"}, {"sync", "--copy"}, {"sync", "--dry-run"}} {
-		code, stdout, stderr := regressRun(t, args...)
-		regressExpectCode(t, strings.Join(args, " "), code, regressExitError, stdout, stderr)
-		regressContains(t, "stderr", stderr, "store "+sandbox.store+" is world-writable; refusing")
-		regressAbsent(t, filepath.Join(sandbox.agentDir("one"), "alpha"))
+	for _, copyMode := range []bool{false, true} {
+		sandbox.setCopy(t, copyMode)
+		for _, args := range [][]string{{"sync"}, {"sync", "--dry-run"}} {
+			code, stdout, stderr := regressRun(t, args...)
+			regressExpectCode(t, strings.Join(args, " "), code, regressExitError, stdout, stderr)
+			regressContains(t, "stderr", stderr, "store "+sandbox.store+" is world-writable; refusing")
+			regressAbsent(t, filepath.Join(sandbox.agentDir("one"), "alpha"))
+		}
 	}
+	sandbox.setCopy(t, false)
 
 	if err := os.Chmod(sandbox.store, groupWritableMode); err != nil {
 		t.Fatalf("chmod: %v", err)
@@ -108,7 +114,8 @@ func TestSourceSafetyJoinedErrorsKeepLineBreaks(t *testing.T) {
 		})
 	}
 
-	code, stdout, stderr := regressRun(t, "sync", "--copy")
+	sandbox.setCopy(t, true)
+	code, stdout, stderr := regressRun(t, "sync")
 	regressExpectCode(t, "sync --copy", code, regressExitError, stdout, stderr)
 	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
 	var failureLines []string
@@ -144,19 +151,19 @@ func TestSourceSafetyCleanUnsafeAgentDirHints(t *testing.T) {
 	code, stdout, stderr = regressRun(t, "clean")
 	regressExpectCode(t, "clean", code, regressExitError, stdout, stderr)
 	regressContains(t, "stderr", stderr, "refusing target dir "+openDir+": world-writable (fix with: chmod o-w '"+openDir+"')")
-	regressContains(t, "stderr", stderr, "to clean the other agents meanwhile, run: sm clean --agent two")
+	regressContains(t, "stderr", stderr, "to clean the other dests meanwhile, run: sm clean --dest two")
 
-	// Scoped to the refused agent, there is nothing else to suggest.
-	code, stdout, stderr = regressRun(t, "clean", "--agent", "one")
-	regressExpectCode(t, "clean --agent one", code, regressExitError, stdout, stderr)
+	// Scoped to the refused dest, there is nothing else to suggest.
+	code, stdout, stderr = regressRun(t, "clean", "--dest", "one")
+	regressExpectCode(t, "clean --dest one", code, regressExitError, stdout, stderr)
 	regressContains(t, "stderr", stderr, "fix with: chmod o-w '"+openDir+"'")
-	regressNotContains(t, "stderr", stderr, "other agents")
+	regressNotContains(t, "stderr", stderr, "other dests")
 
 	// With only the refused agent configured, there is no other agent either.
 	sandbox.writeAgents(t, "[agents]\none = \"~/.one/skills\"\n")
 	code, stdout, stderr = regressRun(t, "clean")
 	regressExpectCode(t, "clean with one agent", code, regressExitError, stdout, stderr)
-	regressNotContains(t, "stderr", stderr, "other agents")
+	regressNotContains(t, "stderr", stderr, "other dests")
 	if got := regressReadlink(t, filepath.Join(openDir, "alpha")); got != filepath.Join(sandbox.store, "alpha") {
 		t.Fatalf("link in the refused dir changed: %q", got)
 	}

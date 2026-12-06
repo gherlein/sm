@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gherlein/sm/internal/agents"
+	"github.com/gherlein/sm/internal/config"
 	"github.com/gherlein/sm/internal/probe"
 )
 
@@ -24,7 +24,7 @@ func neverOnPath(string) bool { return false }
 
 func TestDoProbe_AddsConfirmed(t *testing.T) {
 	home := fakeHomeWithClaude(t)
-	cfgPath := filepath.Join(t.TempDir(), "agents.toml")
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	var out bytes.Buffer
 
 	added, err := doProbe(cfgPath, home, neverOnPath, func(probe.Found) bool { return true }, &out)
@@ -34,7 +34,7 @@ func TestDoProbe_AddsConfirmed(t *testing.T) {
 	if len(added) == 0 {
 		t.Fatal("expected agents to be added")
 	}
-	cfg, err := agents.Load(cfgPath)
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestDoProbe_AddsConfirmed(t *testing.T) {
 
 func TestDoProbe_DryRunNoWrite(t *testing.T) {
 	home := fakeHomeWithClaude(t)
-	cfgPath := filepath.Join(t.TempDir(), "agents.toml")
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	var out bytes.Buffer
 
 	added, err := doProbe(cfgPath, home, neverOnPath, func(probe.Found) bool { return false }, &out)
@@ -87,7 +87,7 @@ func TestRun_NoArgsPrintsUsage(t *testing.T) {
 
 func assertUsageListsAllCommands(t *testing.T, usage string) {
 	t.Helper()
-	for _, name := range []string{"sync", "status", "probe", "clean", "init"} {
+	for _, name := range []string{"sync", "status", "probe", "clean", "init", "migrate"} {
 		if !strings.Contains(usage, name) {
 			t.Errorf("usage missing %q: %q", name, usage)
 		}
@@ -96,7 +96,7 @@ func assertUsageListsAllCommands(t *testing.T, usage string) {
 
 func TestDoProbeDryRun_ReportsWithoutWriting(t *testing.T) {
 	home := fakeHomeWithClaude(t)
-	cfgPath := filepath.Join(t.TempDir(), "agents.toml")
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	var out bytes.Buffer
 
 	wouldAdd, err := doProbeDryRun(cfgPath, home, neverOnPath, &out)

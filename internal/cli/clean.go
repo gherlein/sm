@@ -5,26 +5,25 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/gherlein/sm/internal/agents"
+	"github.com/gherlein/sm/internal/config"
 	"github.com/gherlein/sm/internal/link"
 	"github.com/gherlein/sm/internal/pathutil"
 	"github.com/gherlein/sm/internal/state"
 )
 
-// noOrphansSummary is the clean --orphans output when every state target is
-// still mapped by agents.toml.
+// noOrphansSummary is the clean --orphans output when every target in the
+// ledger is still one of the config's dests.
 const noOrphansSummary = "clean: no orphaned targets"
 
-// withCleanHint adds, to a refusal of an unsafe agent directory, how to clean
-// the other agents while it is being fixed; the fix itself is in the refusal.
-// A run already scoped with --agent (only) asked for this agent alone, so it
-// gets no suggestion, and neither does a configuration with no other agent.
-func withCleanHint(cfg agents.Config, agent agents.Agent, only string, err error) error {
+// withCleanHint adds, to a refusal of an unsafe dest directory, how to clean
+// the other dests while it is being fixed; the fix itself is in the refusal.
+// A run already scoped with --dest (only) asked for this dest alone, so it
+// gets no suggestion, and neither does a configuration with no other dest.
+func withCleanHint(cfg config.Config, agent agents.Agent, only string, err error) error {
 	var unsafe *link.UnsafeDirError
 	if !errors.As(err, &unsafe) || only != "" {
 		return err
@@ -32,29 +31,29 @@ func withCleanHint(cfg agents.Config, agent agents.Agent, only string, err error
 	var others []string
 	for _, other := range cfg.Agents {
 		if other.Name != agent.Name {
-			others = append(others, "sm clean --agent "+other.Name)
+			others = append(others, "sm clean --dest "+other.Name)
 		}
 	}
 	if len(others) == 0 {
 		return err
 	}
-	return fmt.Errorf("%w; to clean the other agents meanwhile, run: %s", err, strings.Join(others, ", "))
+	return fmt.Errorf("%w; to clean the other dests meanwhile, run: %s", err, strings.Join(others, ", "))
 }
 
-// doClean removes only entries recorded in state whose identity still matches
-// the record (a link's readlink, a copy's marker), so unmanaged entries and
-// user-replaced links survive even if a name collides. With orphans set it
-// acts on the state targets no configured agent maps instead of on the
-// agents (see cleanOrphans); it cannot be combined with only.
-func doClean(cfg agents.Config, statePath string, only string, orphans bool, out io.Writer) (summary string, err error) {
+// doClean removes only entries recorded in the config's ledger whose identity
+// still matches the record (a link's readlink, a copy's marker), so unmanaged
+// entries and user-replaced links survive even if a name collides. With
+// orphans set it acts on the ledger targets that are no longer dests instead
+// of on the dests (see cleanOrphans); it cannot be combined with only.
+func doClean(cfg config.Config, statePath, lockPath string, only string, orphans bool, out io.Writer) (summary string, err error) {
 	if orphans && only != "" {
-		return "", errors.New("--orphans cannot be combined with --agent")
+		return "", errors.New("--orphans cannot be combined with --dest")
 	}
-	// Without agents a plain clean has nothing in scope; saying so beats a
+	// Without dests a plain clean has nothing in scope; saying so beats a
 	// bare "clean:" that reads like a silent no-op. --orphans still applies,
-	// and a named --agent is still reported as unknown below.
+	// and a named --dest is still reported as unknown below.
 	if !orphans && only == "" && len(cfg.Agents) == 0 {
-		return noAgentsMessage, nil
+		return noDestsMessage(cfg.Path), nil
 	}
 	inScope := cfg.Agents
 	if only != "" {
@@ -65,11 +64,11 @@ func doClean(cfg agents.Config, statePath string, only string, orphans bool, out
 			}
 		}
 		if len(inScope) == 0 {
-			return "", fmt.Errorf("unknown agent %q", only)
+			return "", fmt.Errorf("unknown dest %q", only)
 		}
 	}
 
-	unlock, err := state.Lock(statePath, stateLockHolder)
+	unlock, err := state.Lock(lockPath, stateLockHolder)
 	if err != nil {
 		return "", err
 	}
@@ -90,6 +89,7 @@ func doClean(cfg agents.Config, statePath string, only string, orphans bool, out
 			return "", err
 		}
 		if changed {
+			current.Config = cfg.Path
 			if err := current.Save(statePath); err != nil {
 				return "", err
 			}
@@ -116,72 +116,55 @@ func doClean(cfg agents.Config, statePath string, only string, orphans bool, out
 		parts = append(parts, fmt.Sprintf("%s -%d", agent.Name, removedCount))
 	}
 
+	current.Config = cfg.Path
 	if err := current.Save(statePath); err != nil {
 		return "", err
 	}
 	return "clean: " + strings.Join(parts, "   "), nil
 }
 
-// unmappedKind says why a state target is not mapped by a configured agent,
+// unmappedKind says why a ledger target is not one of the config's dests,
 // which decides whether clean --orphans may touch it.
 type unmappedKind int
 
 const (
-	// orphanTarget: an agent removed from agents.toml; clean --orphans
-	// removes its sm entries.
+	// orphanTarget: a dest removed from the config; clean --orphans removes
+	// its sm entries.
 	orphanTarget unmappedKind = iota + 1
-	// aliasTarget: another spelling of a configured agent's real directory;
-	// its records describe that agent's own entries, so nothing is removed.
+	// aliasTarget: another spelling of a dest's real directory; its records
+	// describe that dest's own entries, so nothing is removed.
 	aliasTarget
-	// provisionedTarget: a configured agent re-rooted by sync --agent-home;
-	// only an explicit clean --agent-home may remove it.
-	provisionedTarget
 	// unclassifiableTarget: the key could not be resolved (a symlink loop, an
 	// unreadable parent), so nothing is known about it and nothing is done.
 	unclassifiableTarget
-	// mappedTarget: a folder sm created with `sm map` (state Target.Mapped).
-	// It is deliberate, not an orphaned agent, so clean --orphans leaves it be.
-	mappedTarget
 )
 
-// unmappedTarget is a state target no configured agent maps. agentName is the
-// agent an alias or provisioned target belongs to; agentDir is the alias
-// owner's own state key; agentHome is the root a provisioned target was
-// re-rooted under; reason says why a target is unclassifiable.
+// unmappedTarget is a ledger target that is not one of the config's dests.
+// agentName and agentDir name the dest an alias belongs to (agentDir is that
+// dest's own ledger key); reason says why a target is unclassifiable.
 type unmappedTarget struct {
 	dir       string
 	kind      unmappedKind
 	agentName string
 	agentDir  string
-	agentHome string
 	reason    string
 }
 
-// classifyUnmapped returns, sorted by directory, the state targets no
-// configured agent maps, each classified. Raw key comparison alone is not
-// enough to call a target an orphan: an alias key shares its physical entries
-// with a live agent, and a --agent-home profile is deliberately provisioned,
-// so treating either as an orphan would delete entries something still uses.
-func classifyUnmapped(cfg agents.Config, current state.State) ([]unmappedTarget, error) {
+// classifyUnmapped returns, sorted by directory, the ledger targets that are
+// not dests, each classified. Raw key comparison alone is not enough to call a
+// target an orphan: an alias key shares its physical entries with a live
+// dest, so treating it as an orphan would delete entries a dest still uses.
+func classifyUnmapped(cfg config.Config, current state.State) ([]unmappedTarget, error) {
 	mapped := make(map[string]bool, len(cfg.Agents))
 	ownerByRealDir := make(map[string]agents.Agent, len(cfg.Agents))
 	for _, agent := range cfg.Agents {
 		mapped[agent.Dir] = true
 		realDir, err := pathutil.ResolveExisting(agent.Dir)
 		if err != nil {
-			return nil, fmt.Errorf("agent %s: %w", agent.Name, err)
+			return nil, fmt.Errorf("dest %s: %w", agent.Name, err)
 		}
 		ownerByRealDir[realDir] = agent
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("resolve home directory: %w", err)
-	}
-	resolvedHome, err := pathutil.ResolveExisting(home)
-	if err != nil {
-		return nil, err
-	}
-	homes := []string{home, resolvedHome}
 
 	var unmapped []unmappedTarget
 	for _, dir := range sortedTargetDirs(current) {
@@ -199,59 +182,9 @@ func classifyUnmapped(cfg agents.Config, current state.State) ([]unmappedTarget,
 			unmapped = append(unmapped, unmappedTarget{dir: dir, kind: aliasTarget, agentName: owner.Name, agentDir: owner.Dir})
 			continue
 		}
-		if agentName, agentHome, isProvisioned := provisionedUnder(cfg, homes, dir); isProvisioned {
-			unmapped = append(unmapped, unmappedTarget{dir: dir, kind: provisionedTarget, agentName: agentName, agentHome: agentHome})
-			continue
-		}
-		if current.Targets[dir].Mapped {
-			unmapped = append(unmapped, unmappedTarget{dir: dir, kind: mappedTarget})
-			continue
-		}
 		unmapped = append(unmapped, unmappedTarget{dir: dir, kind: orphanTarget})
 	}
 	return unmapped, nil
-}
-
-// provisionedUnder reports whether dir is a configured agent's directory
-// re-rooted the way sync --agent-home does it: <agent home>/<the agent dir
-// relative to home>. It mirrors rerootAgentsFromHomes, which accepts an agent
-// dir spelled under any of the spellings of home (the unresolved $HOME and its
-// symlink-resolved form), so homes must be the same spellings. The longest
-// matching relative path wins, so an agent at ~/skills does not claim
-// /ctr/.pi/skills from an agent at ~/.pi/skills (which would also give the
-// wrong --agent-home root).
-func provisionedUnder(cfg agents.Config, homes []string, dir string) (agentName, agentHome string, isProvisioned bool) {
-	longest := 0
-	for _, agent := range cfg.Agents {
-		relative, found := relativeToAnyHome(homes, agent.Dir)
-		if !found {
-			continue
-		}
-		suffix := string(filepath.Separator) + relative
-		if !strings.HasSuffix(dir, suffix) {
-			continue
-		}
-		root := strings.TrimSuffix(dir, suffix)
-		if root == "" || len(suffix) <= longest {
-			continue
-		}
-		longest = len(suffix)
-		agentName, agentHome, isProvisioned = agent.Name, root, true
-	}
-	return agentName, agentHome, isProvisioned
-}
-
-// relativeToAnyHome returns dir relative to the first spelling of home it lies
-// strictly under; dir equal to home has no re-rootable part.
-func relativeToAnyHome(homes []string, dir string) (string, bool) {
-	for _, home := range homes {
-		relative, err := filepath.Rel(home, dir)
-		if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			continue
-		}
-		return relative, true
-	}
-	return "", false
 }
 
 // mergeAliasRecords moves into the owner's key every record the alias key
@@ -284,7 +217,7 @@ func mergeAliasRecords(current *state.State, alias unmappedTarget) (int, error) 
 // clean removes links and copies alike.
 func adoptAllAliasRecords(current *state.State, agent agents.Agent, out io.Writer) error {
 	for _, copyMode := range []bool{false, true} {
-		if _, err := adoptAliasRecords(current, agent, syncOptions{CopyMode: copyMode}, out); err != nil {
+		if _, err := adoptAliasRecords(current, agent, copyMode, false, out); err != nil {
 			return err
 		}
 	}
@@ -351,12 +284,10 @@ func sortedTargetDirs(current state.State) []string {
 	return dirs
 }
 
-// cleanOrphans removes the sm entries of true orphans, drops the duplicate
-// records of alias keys without touching the filesystem (the live agent's own
-// key keeps the real record), drops the records of mapped targets whose folder
-// is gone, and leaves provisioned and live mapped targets alone, saying how to
-// clean them. It reports whether state changed.
-func cleanOrphans(cfg agents.Config, current *state.State, statePath string, out io.Writer) (parts []string, changed bool, err error) {
+// cleanOrphans removes the sm entries of true orphans and drops the duplicate
+// records of alias keys without touching the filesystem (the live dest's own
+// key keeps the real record). It reports whether the ledger changed.
+func cleanOrphans(cfg config.Config, current *state.State, statePath string, out io.Writer) (parts []string, changed bool, err error) {
 	unmapped, err := classifyUnmapped(cfg, *current)
 	if err != nil {
 		return nil, false, err
@@ -374,23 +305,11 @@ func cleanOrphans(cfg agents.Config, current *state.State, statePath string, out
 			}
 			delete(current.Targets, target.dir)
 			changed = true
-			fmt.Fprintf(out, "%s: same directory as agent %s; dropped its duplicate record, removed nothing\n", target.dir, target.agentName)
+			fmt.Fprintf(out, "%s: same directory as dest %s; dropped its duplicate record, removed nothing\n", target.dir, target.agentName)
 		case unclassifiableTarget:
 			fmt.Fprintf(out, "unclassifiable target: %s (%s)\n", target.dir, target.reason)
-		case provisionedTarget:
-			fmt.Fprintf(out, "%s: provisioned with --agent-home; left alone (clean with: sm clean --agent-home %s)\n", target.dir, target.agentHome)
-		case mappedTarget:
-			// A mapped folder that is gone has nothing left on disk, so its
-			// record is dropped; one that exists is the caller's to unmap.
-			if mappedFolderGone(target.dir) {
-				delete(current.Targets, target.dir)
-				changed = true
-				fmt.Fprintf(out, "%s: mapped folder no longer exists; dropped its record, removed nothing\n", target.dir)
-				continue
-			}
-			fmt.Fprintf(out, "%s: mapped target (sm map); left alone (undo with: sm unmap %s)\n", target.dir, target.dir)
 		case orphanTarget:
-			// An orphan has no agent name any more; its directory names it.
+			// An orphan has no dest name any more; its directory names it.
 			orphan := agents.Agent{Name: target.dir, Dir: target.dir}
 			removedCount, err := cleanTarget(current, orphan, statePath, out)
 			if err != nil {
@@ -419,9 +338,7 @@ func cleanTarget(current *state.State, agent agents.Agent, statePath string, out
 	for name, storePath := range target.Copies {
 		remainingCopies[name] = storePath
 	}
-	// Mapped is kept so a mid-run failure leaves a mapped target classified as
-	// mapped, not as an orphan, in the state it persists.
-	current.Targets[agent.Dir] = state.Target{Links: remainingLinks, Copies: remainingCopies, Mapped: target.Mapped}
+	current.Targets[agent.Dir] = state.Target{Links: remainingLinks, Copies: remainingCopies}
 	fail := func(removedCount int, cause error) (int, error) {
 		return removedCount, persistThenFail(*current, statePath, fmt.Errorf("agent %s: %w", agent.Name, cause))
 	}
@@ -462,16 +379,15 @@ func cleanTarget(current *state.State, agent agents.Agent, statePath string, out
 
 func runStatus(ctx commandContext) int {
 	flags := flag.NewFlagSet("status", flag.ContinueOnError)
-	storeFlag := flags.String("store", "", storeFlagUsage)
-	agentHomeFlag := flags.String("agent-home", "", "re-root every agent's skills dir from $HOME into this directory")
+	configFlag := flags.String("config", "", configFlagUsage)
 	if code, done := parseFlags(flags, ctx); done {
 		return code
 	}
-	resolved, ok := resolvePaths(ctx, *storeFlag)
+	resolved, ok := resolvePaths(ctx, *configFlag)
 	if !ok {
 		return exitError
 	}
-	cfg, warnings, err := applyOverrides(resolved.storeDirs, resolved.cfg, *agentHomeFlag)
+	cfg, warnings, err := applyOverrides(resolved.storeDirs, resolved.cfg)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
@@ -479,10 +395,10 @@ func runStatus(ctx commandContext) int {
 	for _, warning := range warnings {
 		fmt.Fprintf(ctx.stderr, "sm: warning: %s\n", warning)
 	}
-	// Re-rooted agent dirs never match the state keys of the real ones, so
-	// orphans are only meaningful against the configured directories.
-	orphanScope := *agentHomeFlag == ""
-	if err := doStatus(cfg, resolved.storeDirs, resolved.statePath, orphanScope, ctx.stdout); err != nil {
+	if resolved.cfg.DefaultSources && len(resolved.storeDirs) == 0 {
+		fmt.Fprintf(ctx.stderr, "sm: warning: %s\n", noSourcesMessage(resolved.cfg))
+	}
+	if err := doStatus(cfg, resolved.storeDirs, resolved.statePath, ctx.stdout); err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: status failed: %s\n", pathutil.PrintableLines(err.Error()))
 		return exitError
 	}
@@ -491,21 +407,21 @@ func runStatus(ctx commandContext) int {
 
 func runClean(ctx commandContext) int {
 	flags := flag.NewFlagSet("clean", flag.ContinueOnError)
-	only := flags.String("agent", "", "clean only the named agent")
-	agentHomeFlag := flags.String("agent-home", "", "clean the agent skills re-rooted under this directory")
-	orphans := flags.Bool("orphans", false, "clean the state targets no agent in agents.toml maps any more")
+	configFlag := flags.String("config", "", configFlagUsage)
+	only := flags.String("dest", "", "clean only the named dest")
+	orphans := flags.Bool("orphans", false, "clean the ledger targets that are no longer dests in the config")
 	if code, done := parseFlags(flags, ctx); done {
 		return code
 	}
-	if *orphans && (*only != "" || *agentHomeFlag != "") {
-		fmt.Fprintln(ctx.stderr, "sm: clean: --orphans cannot be combined with --agent or --agent-home")
+	if *orphans && *only != "" {
+		fmt.Fprintln(ctx.stderr, "sm: clean: --orphans cannot be combined with --dest")
 		return exitUsage
 	}
-	resolved, ok := resolvePaths(ctx, "")
+	resolved, ok := resolvePaths(ctx, *configFlag)
 	if !ok {
 		return exitError
 	}
-	cfg, aliases, err := overrideAgents(resolved.storeDirs, resolved.cfg, *agentHomeFlag)
+	cfg, aliases, err := overrideAgents(resolved.storeDirs, resolved.cfg)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
@@ -515,7 +431,7 @@ func runClean(ctx commandContext) int {
 	}
 	for _, alias := range aliases {
 		if alias.name == *only {
-			fmt.Fprintf(ctx.stderr, "sm: clean failed: agent %s shares a directory with agent %s; use --agent %s\n", alias.name, alias.owner, alias.owner)
+			fmt.Fprintf(ctx.stderr, "sm: clean failed: dest %s shares a directory with dest %s; use --dest %s\n", alias.name, alias.owner, alias.owner)
 			return exitError
 		}
 	}
@@ -523,7 +439,7 @@ func runClean(ctx commandContext) int {
 		fmt.Fprintf(ctx.stderr, "sm: %v\n", err)
 		return exitError
 	}
-	summary, err := doClean(cfg, resolved.statePath, *only, *orphans, ctx.stderr)
+	summary, err := doClean(cfg, resolved.statePath, resolved.lockPath, *only, *orphans, ctx.stderr)
 	if err != nil {
 		fmt.Fprintf(ctx.stderr, "sm: clean failed: %s\n", pathutil.PrintableLines(err.Error()))
 		return exitError

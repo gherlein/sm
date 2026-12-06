@@ -566,3 +566,53 @@ func TestPlanTarget_OursIsIgnoredForUnrecordedName(t *testing.T) {
 		t.Errorf("unexpected actions for an unrecorded entry: %+v", plan)
 	}
 }
+
+// Each config gets its own ledger under XDG_STATE_HOME, named after the
+// config and its path; a symlinked config shares its target's ledger.
+func TestPathFor(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
+	dir := filepath.Join(root, "state", "skills-mapper")
+
+	first, err := PathFor(filepath.Join(root, "a", "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := PathFor(filepath.Join(root, "b", "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(first) != dir || !strings.HasPrefix(filepath.Base(first), "config-") || !strings.HasSuffix(first, ".state.json") {
+		t.Fatalf("ledger path %q", first)
+	}
+	if first == second {
+		t.Fatal("two configs with the same name in different folders share a ledger")
+	}
+	again, err := PathFor(filepath.Join(root, "a", "config.json"))
+	if err != nil || again != first {
+		t.Fatalf("not stable: %q vs %q (%v)", again, first, err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "real", "work.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "real", "work.json"), filepath.Join(root, "link.json")); err != nil {
+		t.Fatal(err)
+	}
+	viaLink, err := PathFor(filepath.Join(root, "link.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, err := PathFor(filepath.Join(root, "real", "work.json"))
+	if err != nil || viaLink != direct || !strings.HasPrefix(filepath.Base(direct), "work-") {
+		t.Fatalf("symlinked config ledger %q, direct %q (%v)", viaLink, direct, err)
+	}
+
+	lock, err := LockPath()
+	if err != nil || lock != filepath.Join(dir, "sm") {
+		t.Fatalf("LockPath = %q, %v", lock, err)
+	}
+}

@@ -48,12 +48,15 @@ func newRegressEnv(t *testing.T) *regressEnv {
 		home:    filepath.Join(root, "home"),
 		dataDir: filepath.Join(root, "data"),
 	}
-	env.store = filepath.Join(env.dataDir, "skills")
+	// The default store is ~/skills; the ledger is under XDG_STATE_HOME,
+	// which these tests point at the data dir.
+	env.store = filepath.Join(env.home, "skills")
 	env.ledgerPath = filepath.Join(env.dataDir, "skills-mapper", "ingest-log.json")
 	regressMkdir(t, env.home)
 	t.Setenv("HOME", env.home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_DATA_HOME", env.dataDir)
+	t.Setenv("XDG_STATE_HOME", env.dataDir)
 	return env
 }
 

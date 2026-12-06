@@ -8,7 +8,7 @@ import (
 
 func TestRun_HelpShowsPurposeExamplesAndLiveStore(t *testing.T) {
 	dataHome := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", dataHome)
+	isolateHome(t, dataHome)
 	code, stdout, stderr := run("-h")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit %d stderr %q", code, stderr)
@@ -19,7 +19,7 @@ func TestRun_HelpShowsPurposeExamplesAndLiveStore(t *testing.T) {
 		"never moves or deletes",
 		"examples",
 		"ms --dry-run -v ~/.claude",
-		"writes to      " + store + "  (does not exist yet; set SM_DEFAULT_STORE_DIR to move it)",
+		"writes to      " + store + "  (does not exist yet; where ms and install-skill write; set SM_DEFAULT_STORE_DIR to move it)",
 		"then run 'sm sync'",
 		"exit status: 0 ok, 1 error, 2 usage, 3 install-skill refused",
 	} {
@@ -30,7 +30,7 @@ func TestRun_HelpShowsPurposeExamplesAndLiveStore(t *testing.T) {
 }
 
 func TestRun_HelpWithBrokenEnvStillWorks(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	isolateHome(t, t.TempDir())
 	t.Setenv("SM_DEFAULT_STORE_DIR", "relative")
 	code, stdout, _ := run("--help")
 	if code != 0 {
@@ -42,7 +42,7 @@ func TestRun_HelpWithBrokenEnvStillWorks(t *testing.T) {
 }
 
 func TestRun_NoArgsShowsFullHelpOnStderr(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	isolateHome(t, t.TempDir())
 	code, _, stderr := run()
 	if code != exitUsage {
 		t.Fatalf("exit %d, want %d", code, exitUsage)

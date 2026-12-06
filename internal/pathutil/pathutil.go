@@ -17,8 +17,12 @@ const (
 	tildePrefix     = "~"
 	parentDirectory = ".."
 
-	dataHomeEnvName    = "XDG_DATA_HOME"
-	defaultDataSubpath = ".local/share"
+	dataHomeEnvName      = "XDG_DATA_HOME"
+	defaultDataSubpath   = ".local/share"
+	stateHomeEnvName     = "XDG_STATE_HOME"
+	defaultStateSubpath  = ".local/state"
+	configHomeEnvName    = "XDG_CONFIG_HOME"
+	defaultConfigSubpath = ".config"
 
 	// maxSymlinkHops mirrors the kernel's limit on followed links.
 	maxSymlinkHops = 40
@@ -49,18 +53,35 @@ func ExpandTilde(path string) (string, error) {
 
 // DataHome returns $XDG_DATA_HOME, or ~/.local/share when it is unset. Per
 // the XDG specification a relative XDG_DATA_HOME is invalid and ignored, as is
-// an empty one. The store, the state file and the ingest ledger all live under
-// it, so they must agree on this one rule.
+// an empty one. Only the legacy store location lives under it now.
 func DataHome() (string, error) {
-	dataHome := os.Getenv(dataHomeEnvName)
-	if dataHome != "" && filepath.IsAbs(dataHome) {
-		return dataHome, nil
+	return xdgHome(dataHomeEnvName, defaultDataSubpath)
+}
+
+// StateHome returns $XDG_STATE_HOME, or ~/.local/state when it is unset. sm's
+// ledgers, the lock and ms's ingest log live under it: they are written by the
+// tools, not by hand, so they do not belong with the config. A relative or
+// empty value is ignored, as the XDG specification requires.
+func StateHome() (string, error) {
+	return xdgHome(stateHomeEnvName, defaultStateSubpath)
+}
+
+// ConfigHome returns $XDG_CONFIG_HOME, or ~/.config when it is unset, with the
+// same rule for a relative or empty value.
+func ConfigHome() (string, error) {
+	return xdgHome(configHomeEnvName, defaultConfigSubpath)
+}
+
+func xdgHome(envName, defaultSubpath string) (string, error) {
+	value := os.Getenv(envName)
+	if value != "" && filepath.IsAbs(value) {
+		return value, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, defaultDataSubpath), nil
+	return filepath.Join(home, defaultSubpath), nil
 }
 
 // Abs expands a leading tilde and returns a cleaned absolute path; a relative

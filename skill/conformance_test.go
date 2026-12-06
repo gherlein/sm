@@ -20,7 +20,8 @@ const (
 // stubTemplate is a bash tool that carries stubSkillName and implements
 // install-skill and print-skill closely enough to exercise the check script.
 // MODE selects one deliberate violation: "norefuse" overwrites a modified copy
-// without --force, "ignoreenv" never looks at SM_DEFAULT_STORE_DIR.
+// without --force, "ignoreenv" never looks at SM_DEFAULT_STORE_DIR, "nodir"
+// ignores --dir, "legacy" still defaults to $XDG_DATA_HOME/skills.
 const stubTemplate = `#!/usr/bin/env bash
 set -u
 SRC="__SRC__"
@@ -29,6 +30,11 @@ MODE="__MODE__"
 command="${1:-}"
 [ $# -gt 0 ] && shift
 resolve_store() {
+  if [ -n "$dir" ] && [ "$MODE" != nodir ]; then
+    case "$dir" in "~") dir="$HOME" ;; "~/"*) dir="$HOME/${dir#\~/}" ;; /*) ;; *) dir="$PWD/$dir" ;; esac
+    printf '%s' "$dir"
+    return 0
+  fi
   if [ "$MODE" != ignoreenv ] && [ "${SM_DEFAULT_STORE_DIR+set}" = set ]; then
     value="$SM_DEFAULT_STORE_DIR"
     if [ -z "$value" ]; then echo "SM_DEFAULT_STORE_DIR is set but empty" >&2; return 1; fi
@@ -37,15 +43,27 @@ resolve_store() {
     printf '%s' "$value"
     return 0
   fi
-  data="${XDG_DATA_HOME:-}"
-  case "$data" in /*) ;; *) data="$HOME/.local/share" ;; esac
-  printf '%s' "$data/skills"
+  if [ "$MODE" = legacy ]; then
+    data="${XDG_DATA_HOME:-}"
+    case "$data" in /*) ;; *) data="$HOME/.local/share" ;; esac
+    printf '%s' "$data/skills"
+    return 0
+  fi
+  printf '%s' "$HOME/skills"
 }
 case "$command" in
   print-skill) cat "$SRC/$NAME/SKILL.md" ;;
   install-skill)
     force=0
-    case "${1:-}" in --force|-f) force=1 ;; esac
+    dir=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --force|-f) force=1 ;;
+        --dir) [ -n "${2:-}" ] || { echo "--dir must not be empty" >&2; exit 2; }; dir="$2"; shift ;;
+        *) exit 2 ;;
+      esac
+      shift
+    done
     store="$(resolve_store)" || exit 1
     mkdir -p "$store"
     target="$store/$NAME"
@@ -147,6 +165,20 @@ func TestCheckScript_FailsWhenEnvIgnored(t *testing.T) {
 	}
 	if failLines == 0 {
 		t.Fatalf("expected FAIL lines naming SM_DEFAULT_STORE_DIR:\n%s", output)
+	}
+}
+
+func TestCheckScript_FailsWhenDirIgnored(t *testing.T) {
+	code, output := runCheckScript(t, "bash "+writeStub(t, "nodir"), stubSkillName)
+	if code == 0 || !strings.Contains(output, "FAIL: install-skill --dir") {
+		t.Fatalf("a tool that ignores --dir must fail with a FAIL line about --dir:\n%s", output)
+	}
+}
+
+func TestCheckScript_FailsForOldDefaultStore(t *testing.T) {
+	code, output := runCheckScript(t, "bash "+writeStub(t, "legacy"), stubSkillName)
+	if code == 0 || !strings.Contains(output, "FAIL:") || !strings.Contains(output, "~/skills") {
+		t.Fatalf("a tool that still defaults to $XDG_DATA_HOME/skills must fail:\n%s", output)
 	}
 }
 
