@@ -537,6 +537,11 @@ clean: ~/.copilot/skills -3
 
 ## Profiles: other configs
 
+Ready-made samples are in [`examples/configs/`](examples/configs/) (the `.deb`
+installs them in `/usr/share/doc/skills-mapper/examples/configs/`): an everyday
+config, several sources, a sub-agent review profile, project-level skills for
+one repository, and real copies for a container home.
+
 `sm` always works from one **config**. Without `--config` that is
 `~/.config/skills-mapper/config.json`, which normally places every skill into
 every agent. Any other config is a **profile**: its own `sources`, `dests` and,

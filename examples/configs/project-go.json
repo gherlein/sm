@@ -1,0 +1,13 @@
+{
+  "dests": [
+    { "name": "myproject", "dir": "~/src/myproject/.claude/skills" }
+  ],
+  "skills": [
+    "go-via-make",
+    "go-dev-tooling",
+    "go-build-binaries",
+    "go-dependency-management",
+    "engineering-principles",
+    "git-ops"
+  ]
+}

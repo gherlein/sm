@@ -1,0 +1,12 @@
+{
+  "dests": [
+    { "name": "claude-code", "dir": "~/containers/worker/.claude/skills", "copy": true },
+    { "name": "pi", "dir": "~/containers/worker/.pi/agent/skills", "copy": true }
+  ],
+  "skills": [
+    "engineering-principles",
+    "git-ops",
+    "documentation",
+    "spec-driven"
+  ]
+}

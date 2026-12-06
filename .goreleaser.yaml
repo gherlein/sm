@@ -69,6 +69,11 @@ nfpms:
         dst: /usr/share/doc/skills-mapper/README.md
         file_info:
           mode: 0644
+      # Sample configs to copy into ~/.config/skills-mapper/.
+      - src: examples/configs/*
+        dst: /usr/share/doc/skills-mapper/examples/configs/
+        file_info:
+          mode: 0644
 
 changelog:
   sort: asc

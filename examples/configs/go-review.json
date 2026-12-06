@@ -1,0 +1,11 @@
+{
+  "dests": [
+    { "name": "run", "dir": "~/runs/go-review" }
+  ],
+  "skills": [
+    "go-code-quality",
+    "go-testing-tools",
+    "test-as-guardrails",
+    "edge-case-discovery"
+  ]
+}

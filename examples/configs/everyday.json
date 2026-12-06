@@ -1,0 +1,7 @@
+{
+  "dests": [
+    { "name": "claude-code", "dir": "~/.claude/skills" },
+    { "name": "copilot", "dir": "~/.copilot/skills" },
+    { "name": "pi", "dir": "~/.pi/agent/skills" }
+  ]
+}

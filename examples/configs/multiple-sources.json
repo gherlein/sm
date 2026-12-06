@@ -1,0 +1,11 @@
+{
+  "sources": [
+    "~/skills",
+    "~/src/gherlein-bare-skills",
+    "~/src/team-skills"
+  ],
+  "dests": [
+    { "name": "claude-code", "dir": "~/.claude/skills" },
+    { "name": "copilot", "dir": "~/.copilot/skills" }
+  ]
+}
