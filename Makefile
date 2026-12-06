@@ -136,6 +136,25 @@ release: prereqs
 	test -n "$$token" || { echo 'no GitHub token: run gh auth login, or set GITHUB_TOKEN'; exit 1; }; \
 	echo goreleaser release --clean; \
 	GITHUB_TOKEN="$$token" HOMEBREW_TAP_TOKEN="$${HOMEBREW_TAP_TOKEN:-$$token}" goreleaser release --clean
+	@$(MAKE) --no-print-directory upgrade-help
+
+# How to move a machine to the release just published (make release runs it
+# last; run it alone any time). Uses version/VERSION, so it names the exact
+# .deb that goreleaser uploaded.
+upgrade-help:
+	@echo ""
+	@echo "Released skills-mapper $(SM_VERSION). To upgrade a host:"
+	@echo ""
+	@echo "  Debian/Ubuntu (.deb):"
+	@echo "    arch=\$$(dpkg --print-architecture)   # amd64 or arm64"
+	@echo "    curl -fLO https://github.com/gherlein/sm/releases/download/v$(SM_VERSION)/skills-mapper_$(SM_VERSION)_linux_\$${arch}.deb"
+	@echo "    sudo apt install ./skills-mapper_$(SM_VERSION)_linux_\$${arch}.deb"
+	@echo ""
+	@echo "  Homebrew:"
+	@echo "    brew update && brew upgrade skills-mapper"
+	@echo "    (first install: brew tap gherlein/tap && brew trust gherlein/tap && brew install skills-mapper)"
+	@echo ""
+	@echo "  Then check:  sm --version   # sm $(SM_VERSION)"
 
 help:
 	@echo "skills-mapper (sm, ms) make targets:"
@@ -153,7 +172,8 @@ help:
 	@echo "  make snapshot    - Local GoReleaser run into dist/: tarballs, .debs, formula; publishes nothing"
 	@echo "  make deb         - .deb packages (amd64, arm64) in dist/, via snapshot"
 	@echo "  make release     - Tag HEAD v<version/VERSION>, push main + tag, publish release + .debs + formula"
+	@echo "  make upgrade-help - Print how to upgrade a host to v<version/VERSION> (.deb and Homebrew)"
 	@echo "  make all         - Run tests then build"
 	@echo "  make help        - Show this help message"
 
-.PHONY: all build test run-tests fmt vet lint vuln deps install clean prereqs snapshot deb release help
+.PHONY: all build test run-tests fmt vet lint vuln deps install clean prereqs snapshot deb release upgrade-help help

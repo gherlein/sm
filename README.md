@@ -1617,7 +1617,8 @@ Build and test only through the Makefile (`make help` lists the targets):
 | `make prereqs` | Install the pinned GoReleaser (v2.18.3) if it is missing. |
 | `make snapshot` | Local GoReleaser run into `dist/`: tarballs, `.deb` packages, Homebrew formula. Publishes nothing. |
 | `make deb` | The `.deb` packages (amd64, arm64) in `dist/`, via `snapshot`. |
-| `make release` | Tag HEAD with `version/VERSION`, push `main` and the tag, and publish the GitHub release, `.deb` packages and Homebrew formula. |
+| `make release` | Tag HEAD with `version/VERSION`, push `main` and the tag, publish the GitHub release, `.deb` packages and Homebrew formula, then print how to upgrade a host. |
+| `make upgrade-help` | Print the commands that upgrade a host to `version/VERSION` with the `.deb` or Homebrew. |
 | `make all` | Test, then build. |
 | `make help` | List the targets (also the default). |
 
@@ -1646,7 +1647,9 @@ make release
 ```
 
 `make release` does the rest: it tags HEAD `vX.Y.Z` (the version
-`sm --version` reports), pushes `main` and the tag, and publishes. It first
+`sm --version` reports), pushes `main` and the tag, publishes, and finally
+prints the commands that upgrade a host to that release with the `.deb` or
+Homebrew (`make upgrade-help` prints them again). It first
 refuses, changing nothing, if the tree is not clean, the branch is not `main`,
 `main` is behind `origin/main`, or `vX.Y.Z` already exists on another commit
 (bump the version). A tag that already points at HEAD is reused, so a release
