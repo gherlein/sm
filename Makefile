@@ -116,7 +116,15 @@ deb: snapshot
 # comes from GITHUB_TOKEN if set, else from gh auth token, so a logged-in gh
 # is all a release needs; HOMEBREW_TAP_TOKEN overrides it for the tap push
 # only. The token lines are silent (@) so it never reaches make's output.
+# make release runs itself under withgh when it is installed: one YubiKey PIN
+# and touch loads the GitHub token, and git reaches github.com over HTTPS
+# with it, so the fetch and push need no SSH touch each.
+WITHGH := $(if $(_WITHGH),,$(shell command -v withgh 2>/dev/null))
+
 release: prereqs
+ifneq ($(WITHGH),)
+	@$(WITHGH) $(MAKE) --no-print-directory release
+else
 	@test -z "$$(git status --porcelain)" || { echo "working tree is not clean: commit or stash first"; exit 1; }
 	@test "$$(git rev-parse --abbrev-ref HEAD)" = "$(RELEASE_BRANCH)" || { echo "releases are made from $(RELEASE_BRANCH); switch to it first"; exit 1; }
 	git fetch --quiet --tags origin $(RELEASE_BRANCH)
@@ -133,10 +141,11 @@ release: prereqs
 	fi
 	git push origin $(RELEASE_BRANCH) v$(SM_VERSION)
 	@token="$${GITHUB_TOKEN:-$$(gh auth token)}"; \
-	test -n "$$token" || { echo 'no GitHub token: run gh auth login, or set GITHUB_TOKEN'; exit 1; }; \
+	test -n "$$token" || { echo 'no GitHub token: run under withgh, or set GITHUB_TOKEN'; exit 1; }; \
 	echo goreleaser release --clean; \
 	GITHUB_TOKEN="$$token" HOMEBREW_TAP_TOKEN="$${HOMEBREW_TAP_TOKEN:-$$token}" goreleaser release --clean
 	@$(MAKE) --no-print-directory upgrade-help
+endif
 
 # How to move a machine to the release just published (make release runs it
 # last; run it alone any time). Uses version/VERSION, so it names the exact
