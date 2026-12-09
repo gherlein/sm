@@ -36,6 +36,8 @@ The normal direction of work is: edit skills **in the store**, then `sm sync`.
 **Linux is the only tested platform** (macOS builds, untested; Windows
 unsupported). Build with `make build` (produces `./bin/sm` and `./bin/ms`);
 `make install` puts them in `~/.local/bin`. Never run `go build` directly.
+`make install-skills SKILLS_DIR=DIR [FORCE=1]` installs the checkout's
+`sm-cli` skill into `DIR`; `SKILLS_DIR` is required, with no default.
 
 **Upgrading from 0.3** (there is a `~/.config/skills-mapper/agents.toml` and no
 `config.json`)? `sm sync`/`status`/`clean` stop and say `run 'sm migrate'`. Run

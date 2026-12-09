@@ -162,6 +162,36 @@ prints one `PASS:`/`FAIL:` line per check:
 Fix every `FAIL:` line and re-run until it prints `all checks passed`. Then
 `<tool> install-skill && sm sync` delivers the skill to every agent.
 
+## 8. Offer a source-tree install target (optional)
+
+A source checkout often carries an unreleased skill, so a build-system target
+that installs it must never fall back to a default store. If your repository
+offers one:
+
+- Name it `install-skills` (a `make` target, or your build system's
+  equivalent).
+- Require `SKILLS_DIR`. When it is unset, empty or only whitespace, print a
+  message naming `SKILLS_DIR` on stderr and fail **before** building or
+  writing anything. Do not fall back to `SM_DEFAULT_STORE_DIR` or `~/skills`.
+- Build the tool, then run `<tool> install-skill --dir "$(SKILLS_DIR)"`.
+  Leave `~` expansion, relative paths and the conflict rules to the tool.
+- Pass `--force` only when `FORCE` is set to a non-empty value.
+
+```make
+install-skills: require-skills-dir build
+	$(BINDIR)/mytool install-skill --dir "$(SKILLS_DIR)" $(if $(FORCE),--force)
+
+require-skills-dir:
+	@if [ -z "$(strip $(SKILLS_DIR))" ]; then \
+		echo "SKILLS_DIR is required, for example: make install-skills SKILLS_DIR=~/skills" >&2; \
+		exit 2; \
+	fi
+```
+
+This rule binds only the build-system target. `<tool> install-skill` with no
+`--dir` still installs into the default store (section 3), so a downloaded
+binary needs no setup.
+
 ## Common mistakes
 
 - Skill directory name differs from the frontmatter `name`.
@@ -171,6 +201,8 @@ Fix every `FAIL:` line and re-run until it prints `all checks passed`. Then
   invalid.
 - Defaulting to the old `$XDG_DATA_HOME/skills` instead of `~/skills`.
 - Not supporting `--dir`, or treating an empty `--dir` as the default store.
+- An `install-skills` build target that runs without `SKILLS_DIR`, or falls
+  back to the default store when it is unset.
 - Writing straight into `<store>/<name>` (a crash leaves a half skill), or
   staging inside the store.
 - Overwriting a user's modified copy without `--force`.

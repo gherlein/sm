@@ -84,6 +84,19 @@ install:
 	GOBIN=$(INSTALLDIR) $(GOCMD) install $(SM_PKG) $(MS_PKG)
 	@echo "installed sm and ms to $(INSTALLDIR)"
 
+# Installs the sm-cli skill this repository carries into SKILLS_DIR, which is
+# required: a source checkout often holds an unreleased skill, and a silent
+# default would overwrite the copy in the real store. FORCE=1 replaces a copy
+# that differs. Run "sm install-skill" (no --dir) to use the default store.
+install-skills: require-skills-dir build
+	$(BINDIR)/$(SM_BIN) install-skill --dir "$(SKILLS_DIR)" $(if $(FORCE),--force)
+
+require-skills-dir:
+	@if [ -z "$(strip $(SKILLS_DIR))" ]; then \
+		echo "SKILLS_DIR is required, for example: make install-skills SKILLS_DIR=~/skills" >&2; \
+		exit 2; \
+	fi
+
 clean:
 	$(GOCLEAN)
 	rm -rf $(BINDIR) dist
@@ -176,6 +189,7 @@ help:
 	@echo "  make vuln        - Run govulncheck (must be installed; not part of all/test)"
 	@echo "  make deps        - Download and tidy dependencies"
 	@echo "  make install     - Install sm and ms (Homebrew bin if present, else ~/.local/bin)"
+	@echo "  make install-skills SKILLS_DIR=DIR [FORCE=1] - Install the sm-cli skill into DIR (SKILLS_DIR required)"
 	@echo "  make clean       - Remove build artifacts (bin/ and dist/)"
 	@echo "  make prereqs     - Install goreleaser $(GORELEASER_VERSION) if missing"
 	@echo "  make snapshot    - Local GoReleaser run into dist/: tarballs, .debs, formula; publishes nothing"
@@ -185,4 +199,4 @@ help:
 	@echo "  make all         - Run tests then build"
 	@echo "  make help        - Show this help message"
 
-.PHONY: all build test run-tests fmt vet lint vuln deps install clean prereqs snapshot deb release upgrade-help help
+.PHONY: all build test run-tests fmt vet lint vuln deps install install-skills require-skills-dir clean prereqs snapshot deb release upgrade-help help
