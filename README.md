@@ -1732,3 +1732,13 @@ The Go gopher in the logo was designed by Renee French and is licensed under [CC
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Write-ups
+
+I wrote about this on my blog:
+
+- [Review Agent Skills Before You Install Them](https://blog.herlein.com/post/review-agent-skills-before-installing/)
+- [Control Power to Devices from the Command Line, or from an AI Agent](https://blog.herlein.com/post/pctl-power-control/)
+- [My Skills Live in Git. sm Puts Them Where Claude Looks.](https://blog.herlein.com/post/my-skills-live-in-git/)
+- [Skills Are the New Man Pages](https://blog.herlein.com/post/skills-are-the-new-man-pages/)
+- [Re-use your skills across all your coding agents](https://blog.herlein.com/post/skills-mapper-sm/)
